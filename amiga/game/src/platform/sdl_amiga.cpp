@@ -534,6 +534,71 @@ bool vvv_textbox_border(int x, int y, int w, int h, int r, int g, int b)
     s_drawn++;
     const unsigned char* tm = hwTileMask(0);
     const UWORD count = be16(tm + 6);
+    /* the whole frame as one mask, rebuilt only when the box size changes: one blit */
+    if (w <= 320 && h <= 240 && count > 47)
+    {
+        /* two cached frames (the map screen draws two boxes per frame) */
+        enum { FRAME_BYTES = 42 * 240 + 4 };
+        static UBYTE* frames[2];
+        static int fws[2] = {-1, -1}, fhs[2] = {-1, -1};
+        static UWORD frows[2];
+        static UBYTE next;
+        int e = (fws[0] == w && fhs[0] == h) ? 0 : (fws[1] == w && fhs[1] == h) ? 1 : -1;
+        const bool hit = e >= 0;
+        if (!hit) { e = next; next ^= 1; }
+        if (!frames[e]) frames[e] = (UBYTE*)hwAllocChip(FRAME_BYTES);
+        UBYTE* const frame = frames[e];
+        UWORD& frow = frows[e];
+        if (frame)
+        {
+            if (!hit)
+            {
+                hwBlitIdle();
+                frow = (UWORD)(((w + 15) >> 4) << 1);
+                memset(frame, 0, (size_t)frow * h + 4);
+                /* OR an 8x8 tile mask into the frame mask at pixel x, y */
+                struct P {
+                    static void put(UBYTE* f, UWORD rb, const unsigned char* rows, int x, int y)
+                    {
+                        const int sh = x & 7;
+                        for (int r = 0; r < 8; r++)
+                        {
+                            UBYTE* d = f + (y + r) * rb + (x >> 3);
+                            d[0] |= (UBYTE)(rows[r] >> sh);
+                            if (sh) d[1] |= (UBYTE)(rows[r] << (8 - sh));
+                        }
+                    }
+                };
+                const unsigned char* t = tm + 12;
+                for (int k = 0; k < w / 8 - 2; ++k)
+                {
+                    P::put(frame, frow, t + 41 * 8, 8 + k * 8, 0);
+                    P::put(frame, frow, t + 46 * 8, 8 + k * 8, h - 8);
+                }
+                if (w & 7)
+                {
+                    P::put(frame, frow, t + 41 * 8, w - 16, 0);
+                    P::put(frame, frow, t + 46 * 8, w - 16, h - 8);
+                }
+                for (int k = 0; k < h / 8 - 2; ++k)
+                {
+                    P::put(frame, frow, t + 43 * 8, 0, 8 + k * 8);
+                    P::put(frame, frow, t + 44 * 8, w - 8, 8 + k * 8);
+                }
+                if (h & 7)
+                {
+                    P::put(frame, frow, t + 43 * 8, 0, h - 16);
+                    P::put(frame, frow, t + 44 * 8, w - 8, h - 16);
+                }
+                P::put(frame, frow, t + 40 * 8, 0, 0);
+                P::put(frame, frow, t + 42 * 8, w - 8, 0);
+                P::put(frame, frow, t + 45 * 8, 0, h - 8);
+                P::put(frame, frow, t + 47 * 8, w - 8, h - 8);
+                fws[e] = w; fhs[e] = h;
+            }
+            if (hwMaskBlit(frame, frow, (UWORD)w, (UWORD)h, x, y, pen, s_behind)) return true;
+        }
+    }
     if (!s_strips) s_strips = (UBYTE*)hwAllocChip(2 * STRIP_H_BYTES + 2 * STRIP_V_BYTES);
     if (s_strips)
     {

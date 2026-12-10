@@ -199,6 +199,9 @@ Speed round 3 (2026-12-10, measured on the emulated A500 with the overlay's own 
   updated per frame for the glow); not in the tower (its clean page scrolls). Empty starfield
   room: render ~650 -> ~410 lines, whole drawn tick ~590 lines (budget 624).
 
+- Text-box frames as one mask blit (whole frame built once per box size, two cached sizes)
+  instead of 4 strips + 4 corners; checked on the map screen and intermission dialogue.
+
 ### Phase 4 — Story and UI
 - [x] Scripts and cutscenes (intro), text boxes, outlined room names, quick/tele saves.
 - [x] Map screen: striped 'covered' fog as merged rectangles (one blit per plane each),
