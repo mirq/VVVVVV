@@ -3,6 +3,7 @@
 #define COMPAT_STRING
 #include <stddef.h>
 #include <stdlib.h>
+#include "vvv_libc.h"
 #include <string.h>
 #include <utility>
 namespace std {
@@ -69,6 +70,7 @@ public:
     string& insert(size_t pos, const char* s) { return insert(pos, string(s)); }
     string& insert(size_t pos, size_t n, char c) { return insert(pos, string(n, c)); }
     string& replace(size_t pos, size_t n, const char* s) { if (n > n_ - pos) n = n_ - pos; string t(*this, pos + n); erase(pos); append(s); append(t); return *this; }
+    size_t copy(char* dst, size_t n, size_t pos = 0) const { if (pos > n_) pos = n_; if (n > n_ - pos) n = n_ - pos; memcpy(dst, d_ + pos, n); return n; }
     int compare(const string& o) const { return strcmp(d_, o.d_); }
     int compare(const char* o) const { return strcmp(d_, o); }
     void swap(string& o) { string t(std::move(o)); o = std::move(*this); *this = std::move(t); }

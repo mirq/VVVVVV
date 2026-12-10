@@ -7,6 +7,9 @@
 
 #include "SDL_stdinc.h"
 #include "SDL_timer.h"
+#ifndef __cplusplus
+typedef float vfloat; /* C files: type only, never used for arithmetic */
+#endif
 
 typedef struct SDL_Rect { int x, y, w, h; } SDL_Rect;
 typedef struct SDL_FRect { vfloat x, y, w, h; } SDL_FRect;
@@ -15,6 +18,73 @@ typedef struct SDL_FPoint { vfloat x, y; } SDL_FPoint;
 typedef struct SDL_Color { Uint8 r, g, b, a; } SDL_Color;
 
 #define SDL_PLATFORM_ANDROID 0
+
+/* key codes (SDL3 values where known) */
+#define SDLK_0 48u
+#define SDLK_1 49u
+#define SDLK_2 50u
+#define SDLK_3 51u
+#define SDLK_4 52u
+#define SDLK_5 53u
+#define SDLK_6 54u
+#define SDLK_7 55u
+#define SDLK_8 56u
+#define SDLK_9 57u
+#define SDLK_A 0x61u
+#define SDLK_B 0x62u
+#define SDLK_BACKSPACE 0x8u
+#define SDLK_C 0x63u
+#define SDLK_COMMA 44u
+#define SDLK_D 0x64u
+#define SDLK_DOWN 0x40000051u
+#define SDLK_E 0x65u
+#define SDLK_ESCAPE 0x1bu
+#define SDLK_F 0x66u
+#define SDLK_F1 0x4000003au
+#define SDLK_F10 0x40000043u
+#define SDLK_F11 0x40000044u
+#define SDLK_F2 0x4000003bu
+#define SDLK_F3 0x4000003cu
+#define SDLK_F4 0x4000003du
+#define SDLK_F5 0x4000003eu
+#define SDLK_F6 0x4000003fu
+#define SDLK_F8 0x40000041u
+#define SDLK_F9 0x40000042u
+#define SDLK_G 0x67u
+#define SDLK_H 0x68u
+#define SDLK_I 0x69u
+#define SDLK_K 0x6bu
+#define SDLK_KP_ENTER 0x40000058u
+#define SDLK_L 0x6cu
+#define SDLK_LALT 0x4000010cu
+#define SDLK_LCTRL 0x4000010du
+#define SDLK_LEFT 0x40000050u
+#define SDLK_LGUI 0x4000010eu
+#define SDLK_LSHIFT 0x4000010fu
+#define SDLK_M 0x6du
+#define SDLK_N 0x6eu
+#define SDLK_O 0x6fu
+#define SDLK_P 0x70u
+#define SDLK_PERIOD 0x2eu
+#define SDLK_R 0x72u
+#define SDLK_RALT 0x40000110u
+#define SDLK_RCTRL 0x40000111u
+#define SDLK_RETURN 0xdu
+#define SDLK_RGUI 0x40000112u
+#define SDLK_RIGHT 0x4000004fu
+#define SDLK_RSHIFT 0x40000113u
+#define SDLK_S 0x73u
+#define SDLK_SPACE 0x20u
+#define SDLK_T 0x74u
+#define SDLK_TAB 0x9u
+#define SDLK_U 0x75u
+#define SDLK_UP 0x40000052u
+#define SDLK_V 0x76u
+#define SDLK_W 0x77u
+#define SDLK_X 0x78u
+#define SDLK_Y 0x79u
+#define SDLK_Z 0x7au
+
 
 typedef Uint32 SDL_Keycode;
 typedef Uint32 SDL_JoystickID;
@@ -61,6 +131,10 @@ typedef struct SDL_Surface {
 extern "C" {
 #endif
 
+#define SDL_MESSAGEBOX_ERROR 0x10u
+bool SDL_ShowSimpleMessageBox(Uint32 flags, const char *title, const char *msg, SDL_Window *w);
+static inline void SDL_Quit(void) {}
+static inline void SDL_Delay(Uint32) {}
 const char *SDL_GetError(void);
 bool SDL_GetHintBoolean(const char *name, bool def);
 char *SDL_GetClipboardText(void);

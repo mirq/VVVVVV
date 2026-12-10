@@ -147,7 +147,7 @@ int mapclass::getheight(void)
     return 20;
 }
 
-int mapclass::intpol(int a, int b, float c)
+int mapclass::intpol(int a, int b, vfloat c)
 {
     return static_cast<int>(a + ((b - a) * c));
 }
@@ -2128,8 +2128,8 @@ void mapclass::loadlevel(int rx, int ry)
             if (obj.entities[i].type == EntityType_MOVING && obj.entities[i].behave >= 8 && obj.entities[i].behave < 10)
             {
                 //put a block underneath
-                int temp = obj.entities[i].xp / 8.0f;
-                int temp2 = obj.entities[i].yp / 8.0f;
+                int temp = obj.entities[i].xp / 8;
+                int temp2 = obj.entities[i].yp / 8;
                 settile(temp, temp2, 1);
                 settile(temp+1, temp2, 1);
                 settile(temp+2, temp2, 1);
@@ -2349,7 +2349,7 @@ MapRenderData mapclass::get_render_data(void)
         break;
     default:
         data.xoff = 6 * (20 - data.width);
-        data.yoff = (int)(4.5 * (20 - data.height));
+        data.yoff = (9 * (20 - data.height)) / 2;
         break;
     }
 

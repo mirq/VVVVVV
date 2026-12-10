@@ -116,14 +116,14 @@ public:
 
     bool checkplatform(const SDL_Rect& temprect, int* px, int* py);
 
-    bool checkblocks(const SDL_Rect& temprect, float dx, float dy, int dr, bool skipdirblocks);
+    bool checkblocks(const SDL_Rect& temprect, vfloat dx, vfloat dy, int dr, bool skipdirblocks);
 
     bool checktowerspikes(int t);
 
-    bool checkwall(bool invincible, const SDL_Rect& temprect, float dx, float dy, int dr, bool skipblocks, bool skipdirblocks);
+    bool checkwall(bool invincible, const SDL_Rect& temprect, vfloat dx, vfloat dy, int dr, bool skipblocks, bool skipdirblocks);
     bool checkwall(bool invincible, const SDL_Rect& temprect);
 
-    float hplatformat(int px, int py);
+    vfloat hplatformat(int px, int py);
 
     bool entityhlinecollide(int t, int l);
 
@@ -134,9 +134,9 @@ public:
 
     void customwarplinecheck(int i);
 
-    float entitycollideplatformroof(int t);
+    vfloat entitycollideplatformroof(int t);
 
-    float entitycollideplatformfloor(int t);
+    vfloat entitycollideplatformfloor(int t);
 
     bool entitycollidefloor(int t);
 
@@ -146,7 +146,7 @@ public:
 
     bool testwallsy(int t, int tx, int ty);
 
-    void applyfriction(int t, float xrate, float yrate);
+    void applyfriction(int t, vfloat xrate, vfloat yrate);
 
     void updateentitylogic(int t);
 

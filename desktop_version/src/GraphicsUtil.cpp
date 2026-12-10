@@ -214,7 +214,7 @@ void ApplyFilter(SDL_Surface** src, SDL_Surface** dest)
             const SDL_Color pixel_offset = ReadPixel(*src, SDL_min(x + red_offset, 319), sampley);
             Uint8 red = pixel_offset.r;
 
-            double mult;
+            vfloat mult;
             int tmp; /* needed to avoid char overflow */
             if (isscrolling && sampley > 220 && ((rand() % 10) < 4))
             {
@@ -234,13 +234,13 @@ void ApplyFilter(SDL_Surface** src, SDL_Surface** dest)
 
             if (y % 2 == 0)
             {
-                red = (Uint8) (red / 1.2f);
-                green = (Uint8) (green / 1.2f);
-                blue = (Uint8) (blue / 1.2f);
+                red = (Uint8) (red * 5 / 6); /* ~ / 1.2 */
+                green = (Uint8) (green * 5 / 6); /* ~ / 1.2 */
+                blue = (Uint8) (blue * 5 / 6); /* ~ / 1.2 */
             }
 
-            int distX = (int) ((SDL_abs(160.0f - x) / 160.0f) * 16);
-            int distY = (int) ((SDL_abs(120.0f - y) / 120.0f) * 32);
+            int distX = SDL_abs(160 - x) / 10; /* == |160-x|/160*16 */
+            int distY = SDL_abs(120 - y) * 4 / 15; /* == |120-y|/120*32 */
 
             red = SDL_max(red - (distX + distY), 0);
             green = SDL_max(green - (distX + distY), 0);

@@ -2,6 +2,7 @@
 #define GAME_H
 
 #include <SDL3/SDL.h>
+#include "VFloat.h"
 #include <map>
 #include <string>
 #include <vector>
@@ -250,9 +251,11 @@ public:
 
     void deletestats(void);
 
+#ifndef VVV_PORT
     void deserializesettings(tinyxml2::XMLElement* dataNode, struct ScreenSettings* screen_settings);
 
     void serializesettings(tinyxml2::XMLElement* dataNode, const struct ScreenSettings* screen_settings);
+#endif
 
     void loadsettings(struct ScreenSettings* screen_settings);
 
@@ -309,8 +312,14 @@ public:
     struct Summary last_telesave, last_quicksave;
     bool save_exists(void);
 
+#ifdef VVV_PORT
+    /* big-endian binary saves: amiga/port/src/GameSave.cpp */
+    bool readmaingamesave(const unsigned char* data, size_t len);
+    struct Summary writemaingamesave(unsigned char* out, size_t* len);
+#else
     void readmaingamesave(const char* savename, tinyxml2::XMLDocument& doc);
     struct Summary writemaingamesave(tinyxml2::XMLDocument& doc);
+#endif
 
     void initteleportermode(void);
 
@@ -498,7 +507,7 @@ public:
     int edteleportent;
     bool completestop;
 
-    float inertia;
+    vfloat inertia;
 
     int companion;
     SDL_Rect teleblock;

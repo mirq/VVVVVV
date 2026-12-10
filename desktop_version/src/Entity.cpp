@@ -3620,7 +3620,7 @@ void entityclass::animateentities( int _i )
                 entities[_i].drawframe += entities[_i].walkingframe;
                 break;
             case 3:
-                //Simpler Loop (just two frames, but double sized)
+                //Simpler Loop (just two frames, but vfloat sized)
                 entities[_i].framedelay--;
                 if(entities[_i].framedelay<=0)
                 {
@@ -3636,7 +3636,7 @@ void entityclass::animateentities( int _i )
                 entities[_i].drawframe += (entities[_i].walkingframe*2);
                 break;
             case 4:
-                //Simpler Loop (just two frames, but double sized) (as above but slower)
+                //Simpler Loop (just two frames, but vfloat sized) (as above but slower)
                 entities[_i].framedelay--;
                 if(entities[_i].framedelay<=0)
                 {
@@ -3668,7 +3668,7 @@ void entityclass::animateentities( int _i )
                 entities[_i].drawframe += entities[_i].walkingframe;
                 break;
             case 6:
-                //Normal Loop (four frames, double sized)
+                //Normal Loop (four frames, vfloat sized)
                 entities[_i].framedelay--;
                 if(entities[_i].framedelay<=0)
                 {
@@ -4196,7 +4196,7 @@ bool entityclass::checkplatform(const SDL_Rect& temprect, int* px, int* py)
     return false;
 }
 
-bool entityclass::checkblocks(const SDL_Rect& temprect, const float dx, const float dy, const int dr, const bool skipdirblocks)
+bool entityclass::checkblocks(const SDL_Rect& temprect, const vfloat dx, const vfloat dy, const int dr, const bool skipdirblocks)
 {
     for (size_t i = 0; i < blocks.size(); i++)
     {
@@ -4219,7 +4219,7 @@ bool entityclass::checkblocks(const SDL_Rect& temprect, const float dx, const fl
     return false;
 }
 
-bool entityclass::checkwall(const bool invincible, const SDL_Rect& temprect, const float dx, const float dy, const int dr, const bool skipblocks, const bool skipdirblocks)
+bool entityclass::checkwall(const bool invincible, const SDL_Rect& temprect, const vfloat dx, const vfloat dy, const int dr, const bool skipblocks, const bool skipdirblocks)
 {
     //Returns true if entity setup in temprect collides with a wall
     if(skipblocks)
@@ -4268,7 +4268,7 @@ bool entityclass::checkwall(const bool invincible, const SDL_Rect& temprect)
     return checkwall(invincible, temprect, 0, 0, 0, true, false);
 }
 
-float entityclass::hplatformat(const int px, const int py)
+vfloat entityclass::hplatformat(const int px, const int py)
 {
     //Returns first entity of horizontal platform at (px, py), -1000 otherwise.
     for (size_t i = 0; i < entities.size(); i++)
@@ -4423,7 +4423,7 @@ bool entityclass::entitywarpvlinecollide(int t, int l) {
     return false;
 }
 
-float entityclass::entitycollideplatformroof( int t )
+vfloat entityclass::entitycollideplatformroof( int t )
 {
     if (!INBOUNDS_VEC(t, entities))
     {
@@ -4446,7 +4446,7 @@ float entityclass::entitycollideplatformroof( int t )
     return -1000;
 }
 
-float entityclass::entitycollideplatformfloor( int t )
+vfloat entityclass::entitycollideplatformfloor( int t )
 {
     if (!INBOUNDS_VEC(t, entities))
     {
@@ -4524,8 +4524,8 @@ bool entityclass::testwallsx( int t, int tx, int ty, const bool skipdirblocks )
     temprect.h = entities[t].h;
 
     bool skipblocks = entities[t].rule < 2 || entities[t].type == EntityType_SUPERCREWMATE;
-    float dx = 0;
-    float dy = 0;
+    vfloat dx = 0;
+    vfloat dy = 0;
     if (entities[t].rule == 0) dx = entities[t].vx;
     int dr = entities[t].rule;
 
@@ -4571,8 +4571,8 @@ bool entityclass::testwallsy( int t, int tx, int ty )
 
     bool skipblocks = entities[t].rule < 2 || entities[t].type == EntityType_SUPERCREWMATE;
 
-    float dx = 0;
-    float dy = 0;
+    vfloat dx = 0;
+    vfloat dy = 0;
     if (entities[t].rule == 0) dy = entities[t].vy;
     int dr = entities[t].rule;
 
@@ -4602,7 +4602,7 @@ bool entityclass::testwallsy( int t, int tx, int ty )
     return true;
 }
 
-void entityclass::applyfriction( int t, float xrate, float yrate )
+void entityclass::applyfriction( int t, vfloat xrate, vfloat yrate )
 {
     if (!INBOUNDS_VEC(t, entities))
     {

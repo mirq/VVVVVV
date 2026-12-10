@@ -1,6 +1,8 @@
 #ifndef TEXTBOX_H
 #define TEXTBOX_H
 
+#include "VFloat.h"
+
 #include <stdint.h>
 #include <string>
 #include <vector>
@@ -114,8 +116,8 @@ public:
     int linegap;
     int timer;
 
-    float tl;
-    float prev_tl;
+    vfloat tl;
+    vfloat prev_tl;
     int tm;
 
     /* Whether to flip text box y-position in Flip Mode. */

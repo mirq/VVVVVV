@@ -3,6 +3,7 @@
 #define COMPAT_VECTOR
 #include <stddef.h>
 #include <stdlib.h>
+#include "vvv_libc.h"
 #include <new>
 #include <utility>
 namespace std {

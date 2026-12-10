@@ -867,7 +867,7 @@ void gamelogic(void)
                 }
                 //is the player standing on a moving platform?
                 int i = obj.getplayer();
-                float j = obj.entitycollideplatformfloor(i);
+                vfloat j = obj.entitycollideplatformfloor(i);
                 // To match 2.2, we need to give a bit of leeway in the lifeseq
                 // before we start pushing the player.
                 const bool horz_active = game.lifeseq < 8;

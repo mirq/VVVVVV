@@ -266,7 +266,7 @@ public:
     void post_substitute(SDL_Texture* subst);
 
     bool copy_texture(SDL_Texture* texture, const SDL_FRect* src, const SDL_FRect* dest);
-    bool copy_texture(SDL_Texture* texture, const SDL_FRect* src, const SDL_FRect* dest, double angle, const SDL_FPoint* center, SDL_FlipMode flip);
+    bool copy_texture(SDL_Texture* texture, const SDL_FRect* src, const SDL_FRect* dest, vfloat angle, const SDL_FPoint* center, SDL_FlipMode flip);
 
     bool set_color(Uint8 r, Uint8 g, Uint8 b, Uint8 a);
     bool set_color(Uint8 r, Uint8 g, Uint8 b);
@@ -449,14 +449,14 @@ public:
     SDL_Rect backboxes[numbackboxes];
     int backboxvx[numbackboxes];
     int backboxvy[numbackboxes];
-    float backboxmult;
+    vfloat backboxmult;
 
     int warpskip;
 
     bool translucentroomname;
 
 #ifndef GAME_DEFINITION
-    float inline lerp(const float v0, const float v1)
+    vfloat inline lerp(const vfloat v0, const vfloat v1)
     {
         if (game.physics_frozen())
         {
@@ -465,7 +465,7 @@ public:
         return v0 + alpha * (v1 - v0);
     }
 #endif
-    float alpha;
+    vfloat alpha;
 
     SDL_Color col_crewred;
     SDL_Color col_crewyellow;

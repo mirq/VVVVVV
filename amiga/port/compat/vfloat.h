@@ -14,6 +14,7 @@
 
 #ifdef VVV_VFLOAT_FLOAT
 typedef float vfloat;
+static inline float vf_frac16(unsigned r) { return (float)r / 65536.0f; }
 static inline float vf_abs(float a) { return a < 0 ? -a : a; }
 static inline float vf_ceil(float a) { int i = (int)a; return (a > (float)i) ? (float)(i + 1) : (float)i; }
 static inline float vf_floor(float a) { int i = (int)a; return (a < (float)i) ? (float)(i - 1) : (float)i; }
@@ -36,7 +37,7 @@ public:
     static constexpr vfloat raw(int32_t r) { vfloat x; x.v = r; return x; }
 
     /* truncates toward zero, like (int)float */
-    constexpr explicit operator int() const { return v < 0 ? -((-v) >> 16) : (v >> 16); }
+    constexpr operator int() const { return v < 0 ? -((-v) >> 16) : (v >> 16); }
     constexpr explicit operator bool() const { return v != 0; }
     constexpr explicit operator unsigned int() const { return (unsigned int)(int)(*this); }
     constexpr explicit operator long() const { return (int)(*this); }
@@ -51,6 +52,10 @@ public:
     vfloat& operator-=(vfloat o) { v -= o.v; return *this; }
     vfloat& operator*=(vfloat o) { *this = *this * o; return *this; }
     vfloat& operator/=(vfloat o) { *this = *this / o; return *this; }
+    vfloat& operator++() { v += 0x10000; return *this; }
+    vfloat& operator--() { v -= 0x10000; return *this; }
+    vfloat operator++(int) { vfloat t = *this; v += 0x10000; return t; }
+    vfloat operator--(int) { vfloat t = *this; v -= 0x10000; return t; }
 
     static inline int32_t mul(int32_t a, int32_t b)
     {
@@ -96,6 +101,113 @@ public:
     friend constexpr bool operator!=(vfloat a, vfloat b) { return a.v != b.v; }
 };
 
+
+/* Mixed-type overloads. vfloat converts implicitly to int (truncating, like
+ * float->int), so every operator needs EXACT overloads for int/float/double
+ * operands, otherwise the built-in integer operators become ambiguous. The
+ * result type follows C: int op float -> float (here vfloat). */
+static inline vfloat operator+(vfloat a, int b) { return a + vfloat(b); }
+static inline vfloat operator+(int a, vfloat b) { return vfloat(a) + b; }
+static inline vfloat operator+(vfloat a, float b) { return a + vfloat(b); }
+static inline vfloat operator+(float a, vfloat b) { return vfloat(a) + b; }
+static inline vfloat operator+(vfloat a, double b) { return a + vfloat(b); }
+static inline vfloat operator+(double a, vfloat b) { return vfloat(a) + b; }
+static inline vfloat operator-(vfloat a, int b) { return a - vfloat(b); }
+static inline vfloat operator-(int a, vfloat b) { return vfloat(a) - b; }
+static inline vfloat operator-(vfloat a, float b) { return a - vfloat(b); }
+static inline vfloat operator-(float a, vfloat b) { return vfloat(a) - b; }
+static inline vfloat operator-(vfloat a, double b) { return a - vfloat(b); }
+static inline vfloat operator-(double a, vfloat b) { return vfloat(a) - b; }
+static inline vfloat operator*(vfloat a, int b) { return a * vfloat(b); }
+static inline vfloat operator*(int a, vfloat b) { return vfloat(a) * b; }
+static inline vfloat operator*(vfloat a, float b) { return a * vfloat(b); }
+static inline vfloat operator*(float a, vfloat b) { return vfloat(a) * b; }
+static inline vfloat operator*(vfloat a, double b) { return a * vfloat(b); }
+static inline vfloat operator*(double a, vfloat b) { return vfloat(a) * b; }
+static inline vfloat operator/(vfloat a, int b) { return a / vfloat(b); }
+static inline vfloat operator/(int a, vfloat b) { return vfloat(a) / b; }
+static inline vfloat operator/(vfloat a, float b) { return a / vfloat(b); }
+static inline vfloat operator/(float a, vfloat b) { return vfloat(a) / b; }
+static inline vfloat operator/(vfloat a, double b) { return a / vfloat(b); }
+static inline vfloat operator/(double a, vfloat b) { return vfloat(a) / b; }
+static inline bool operator<(vfloat a, int b) { return a < vfloat(b); }
+static inline bool operator<(int a, vfloat b) { return vfloat(a) < b; }
+static inline bool operator<(vfloat a, float b) { return a < vfloat(b); }
+static inline bool operator<(float a, vfloat b) { return vfloat(a) < b; }
+static inline bool operator<(vfloat a, double b) { return a < vfloat(b); }
+static inline bool operator<(double a, vfloat b) { return vfloat(a) < b; }
+static inline bool operator>(vfloat a, int b) { return a > vfloat(b); }
+static inline bool operator>(int a, vfloat b) { return vfloat(a) > b; }
+static inline bool operator>(vfloat a, float b) { return a > vfloat(b); }
+static inline bool operator>(float a, vfloat b) { return vfloat(a) > b; }
+static inline bool operator>(vfloat a, double b) { return a > vfloat(b); }
+static inline bool operator>(double a, vfloat b) { return vfloat(a) > b; }
+static inline bool operator<=(vfloat a, int b) { return a <= vfloat(b); }
+static inline bool operator<=(int a, vfloat b) { return vfloat(a) <= b; }
+static inline bool operator<=(vfloat a, float b) { return a <= vfloat(b); }
+static inline bool operator<=(float a, vfloat b) { return vfloat(a) <= b; }
+static inline bool operator<=(vfloat a, double b) { return a <= vfloat(b); }
+static inline bool operator<=(double a, vfloat b) { return vfloat(a) <= b; }
+static inline bool operator>=(vfloat a, int b) { return a >= vfloat(b); }
+static inline bool operator>=(int a, vfloat b) { return vfloat(a) >= b; }
+static inline bool operator>=(vfloat a, float b) { return a >= vfloat(b); }
+static inline bool operator>=(float a, vfloat b) { return vfloat(a) >= b; }
+static inline bool operator>=(vfloat a, double b) { return a >= vfloat(b); }
+static inline bool operator>=(double a, vfloat b) { return vfloat(a) >= b; }
+static inline bool operator==(vfloat a, int b) { return a == vfloat(b); }
+static inline bool operator==(int a, vfloat b) { return vfloat(a) == b; }
+static inline bool operator==(vfloat a, float b) { return a == vfloat(b); }
+static inline bool operator==(float a, vfloat b) { return vfloat(a) == b; }
+static inline bool operator==(vfloat a, double b) { return a == vfloat(b); }
+static inline bool operator==(double a, vfloat b) { return vfloat(a) == b; }
+static inline bool operator!=(vfloat a, int b) { return a != vfloat(b); }
+static inline bool operator!=(int a, vfloat b) { return vfloat(a) != b; }
+static inline bool operator!=(vfloat a, float b) { return a != vfloat(b); }
+static inline bool operator!=(float a, vfloat b) { return vfloat(a) != b; }
+static inline bool operator!=(vfloat a, double b) { return a != vfloat(b); }
+static inline bool operator!=(double a, vfloat b) { return vfloat(a) != b; }
+static inline int& operator+=(int& a, vfloat b) { a = (int)(vfloat(a) + b); return a; }
+static inline short& operator+=(short& a, vfloat b) { a = (short)(vfloat(a) + b); return a; }
+static inline char& operator+=(char& a, vfloat b) { a = (char)(vfloat(a) + b); return a; }
+static inline unsigned char& operator+=(unsigned char& a, vfloat b) { a = (unsigned char)(vfloat(a) + b); return a; }
+static inline unsigned short& operator+=(unsigned short& a, vfloat b) { a = (unsigned short)(vfloat(a) + b); return a; }
+static inline unsigned int& operator+=(unsigned int& a, vfloat b) { a = (unsigned int)(vfloat(a) + b); return a; }
+static inline long& operator+=(long& a, vfloat b) { a = (long)(vfloat(a) + b); return a; }
+static inline vfloat& operator+=(vfloat& a, int b) { a = a + vfloat(b); return a; }
+static inline vfloat& operator+=(vfloat& a, float b) { a = a + vfloat(b); return a; }
+static inline vfloat& operator+=(vfloat& a, double b) { a = a + vfloat(b); return a; }
+static inline int& operator-=(int& a, vfloat b) { a = (int)(vfloat(a) - b); return a; }
+static inline short& operator-=(short& a, vfloat b) { a = (short)(vfloat(a) - b); return a; }
+static inline char& operator-=(char& a, vfloat b) { a = (char)(vfloat(a) - b); return a; }
+static inline unsigned char& operator-=(unsigned char& a, vfloat b) { a = (unsigned char)(vfloat(a) - b); return a; }
+static inline unsigned short& operator-=(unsigned short& a, vfloat b) { a = (unsigned short)(vfloat(a) - b); return a; }
+static inline unsigned int& operator-=(unsigned int& a, vfloat b) { a = (unsigned int)(vfloat(a) - b); return a; }
+static inline long& operator-=(long& a, vfloat b) { a = (long)(vfloat(a) - b); return a; }
+static inline vfloat& operator-=(vfloat& a, int b) { a = a - vfloat(b); return a; }
+static inline vfloat& operator-=(vfloat& a, float b) { a = a - vfloat(b); return a; }
+static inline vfloat& operator-=(vfloat& a, double b) { a = a - vfloat(b); return a; }
+static inline int& operator*=(int& a, vfloat b) { a = (int)(vfloat(a) * b); return a; }
+static inline short& operator*=(short& a, vfloat b) { a = (short)(vfloat(a) * b); return a; }
+static inline char& operator*=(char& a, vfloat b) { a = (char)(vfloat(a) * b); return a; }
+static inline unsigned char& operator*=(unsigned char& a, vfloat b) { a = (unsigned char)(vfloat(a) * b); return a; }
+static inline unsigned short& operator*=(unsigned short& a, vfloat b) { a = (unsigned short)(vfloat(a) * b); return a; }
+static inline unsigned int& operator*=(unsigned int& a, vfloat b) { a = (unsigned int)(vfloat(a) * b); return a; }
+static inline long& operator*=(long& a, vfloat b) { a = (long)(vfloat(a) * b); return a; }
+static inline vfloat& operator*=(vfloat& a, int b) { a = a * vfloat(b); return a; }
+static inline vfloat& operator*=(vfloat& a, float b) { a = a * vfloat(b); return a; }
+static inline vfloat& operator*=(vfloat& a, double b) { a = a * vfloat(b); return a; }
+static inline int& operator/=(int& a, vfloat b) { a = (int)(vfloat(a) / b); return a; }
+static inline short& operator/=(short& a, vfloat b) { a = (short)(vfloat(a) / b); return a; }
+static inline char& operator/=(char& a, vfloat b) { a = (char)(vfloat(a) / b); return a; }
+static inline unsigned char& operator/=(unsigned char& a, vfloat b) { a = (unsigned char)(vfloat(a) / b); return a; }
+static inline unsigned short& operator/=(unsigned short& a, vfloat b) { a = (unsigned short)(vfloat(a) / b); return a; }
+static inline unsigned int& operator/=(unsigned int& a, vfloat b) { a = (unsigned int)(vfloat(a) / b); return a; }
+static inline long& operator/=(long& a, vfloat b) { a = (long)(vfloat(a) / b); return a; }
+static inline vfloat& operator/=(vfloat& a, int b) { a = a / vfloat(b); return a; }
+static inline vfloat& operator/=(vfloat& a, float b) { a = a / vfloat(b); return a; }
+static inline vfloat& operator/=(vfloat& a, double b) { a = a / vfloat(b); return a; }
+
+static inline vfloat vf_frac16(unsigned r) { return vfloat::raw((int32_t)(r & 0xFFFF)); }
 static inline vfloat vf_abs(vfloat a) { return a.v < 0 ? -a : a; }
 static inline vfloat vf_floor(vfloat a) { return vfloat::raw(a.v & ~0xFFFF); }
 static inline vfloat vf_ceil(vfloat a) { return vfloat::raw((a.v + 0xFFFF) & ~0xFFFF); }

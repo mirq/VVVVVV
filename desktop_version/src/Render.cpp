@@ -1965,7 +1965,7 @@ void titlerender(void)
         font::print_wrap(PR_CEN, -1, 175, buffer, tr, tg, tb);
         if (BUTTONGLYPHS_keyboard_is_active())
         {
-            font::print_wrap(PR_CEN, -1, 195, loc::gettext("ACTION = Space, Z, or V"), int(tr*0.5f), int(tg*0.5f), int(tb*0.5f));
+            font::print_wrap(PR_CEN, -1, 195, loc::gettext("ACTION = Space, Z, or V"), tr / 2, tg / 2, tb / 2);
         }
     }
     else
@@ -1978,9 +1978,9 @@ void titlerender(void)
 
         menurender();
 
-        tr = int(tr * .8f);
-        tg = int(tg * .8f);
-        tb = int(tb * .8f);
+        tr = tr * 4 / 5;
+        tg = tg * 4 / 5;
+        tb = tb * 4 / 5;
         if (tr < 0) tr = 0;
         if(tr>255) tr=255;
         if (tg < 0) tg = 0;
@@ -2769,7 +2769,7 @@ void gamerender(void)
         }
     }
 
-    float act_alpha = graphics.lerp(game.prev_act_fade, game.act_fade) / 10.0f;
+    vfloat act_alpha = graphics.lerp(game.prev_act_fade, game.act_fade) / 10.0f;
     if(game.act_fade>5 || game.prev_act_fade>5)
     {
         const char* prompt = game.activity_lastprompt.c_str();

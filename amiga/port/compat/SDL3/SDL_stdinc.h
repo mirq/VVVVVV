@@ -7,11 +7,15 @@
 #include <stddef.h>
 #include <stdbool.h>
 #include <stdarg.h>
+#include "../vvv_libc.h"
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <ctype.h>
+#include "../vvv_libc.h"
+#ifdef __cplusplus
 #include "../vfloat.h"
+#endif
 
 typedef uint8_t Uint8; typedef int8_t Sint8;
 typedef uint16_t Uint16; typedef int16_t Sint16;
@@ -55,9 +59,20 @@ typedef uint64_t Uint64; typedef int64_t Sint64;
 #define SDL_zero(x) memset(&(x), 0, sizeof(x))
 #define SDL_zerop(x) memset((x), 0, sizeof(*(x)))
 #define SDL_zeroa(x) memset((x), 0, sizeof((x)))
+#ifdef __cplusplus
+/* templates so int/vfloat mixes work (a bare ?: is ambiguous for them) */
+template<class A, class B> static inline auto vvv_min(A a, B b) -> decltype(a + b) { typedef decltype(a + b) R; return (a < b) ? (R)a : (R)b; }
+template<class A, class B> static inline auto vvv_max(A a, B b) -> decltype(a + b) { typedef decltype(a + b) R; return (a > b) ? (R)a : (R)b; }
+template<class X, class A, class B> static inline auto vvv_clamp(X x, A a, B b) -> decltype(x + a + b)
+{ typedef decltype(x + a + b) R; return (x < a) ? (R)a : ((x > b) ? (R)b : (R)x); }
+#define SDL_min(a, b) vvv_min((a), (b))
+#define SDL_max(a, b) vvv_max((a), (b))
+#define SDL_clamp(x, a, b) vvv_clamp((x), (a), (b))
+#else
 #define SDL_min(a, b) (((a) < (b)) ? (a) : (b))
 #define SDL_max(a, b) (((a) > (b)) ? (a) : (b))
 #define SDL_clamp(x, a, b) (((x) < (a)) ? (a) : (((x) > (b)) ? (b) : (x)))
+#endif
 
 #ifndef SDL_assert
 #ifdef NDEBUG

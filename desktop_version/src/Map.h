@@ -1,6 +1,8 @@
 #ifndef MAPGAME_H
 #define MAPGAME_H
 
+#include "VFloat.h"
+
 #include <vector>
 #include <string>
 #include <map>
@@ -64,7 +66,7 @@ public:
 
     int getheight(void);
 
-    int intpol(int a, int b, float c);
+    int intpol(int a, int b, vfloat c);
 
     void setteleporter(int x, int y);
 

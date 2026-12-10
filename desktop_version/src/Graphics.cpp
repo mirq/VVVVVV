@@ -62,14 +62,14 @@ void Graphics::init(void)
         {
             bvx = 9 - (fRandom() * 19);
             if (bvx > -6 && bvx < 6) bvx = 6;
-            bvx = bvx * 1.5;
+            bvx = bvx * 3 / 2;
             setRect(bb, fRandom() * 320, fRandom() * 240, 32, 12);
         }
         else
         {
             bvy = 9 - (fRandom() * 19);
             if (bvy > -6 && bvy < 6) bvy = 6;
-            bvy = bvy * 1.5;
+            bvy = bvy * 3 / 2;
             setRect(bb, fRandom() * 320, fRandom() * 240, 12, 32);
         }
         backboxes[i] = bb;
@@ -603,7 +603,7 @@ bool Graphics::copy_texture(SDL_Texture* texture, const SDL_FRect* src, const SD
     return result;
 }
 
-bool Graphics::copy_texture(SDL_Texture* texture, const SDL_FRect* src, const SDL_FRect* dest, const double angle, const SDL_FPoint* center, const SDL_FlipMode flip)
+bool Graphics::copy_texture(SDL_Texture* texture, const SDL_FRect* src, const SDL_FRect* dest, const vfloat angle, const SDL_FPoint* center, const SDL_FlipMode flip)
 {
     bool is_substituted = substitute(&texture);
 
@@ -675,10 +675,10 @@ bool Graphics::fill_rect(const SDL_FRect* rect, const SDL_Color color)
 bool Graphics::fill_rect(const int x, const int y, const int w, const int h, const int r, const int g, const int b, const int a)
 {
     const SDL_FRect rect = {
-        static_cast<float>(x),
-        static_cast<float>(y),
-        static_cast<float>(w),
-        static_cast<float>(h)
+        static_cast<vfloat>(x),
+        static_cast<vfloat>(y),
+        static_cast<vfloat>(w),
+        static_cast<vfloat>(h)
     };
     return fill_rect(&rect, r, g, b, a);
 }
@@ -727,10 +727,10 @@ bool Graphics::draw_rect(const SDL_FRect* rect, const SDL_Color color)
 bool Graphics::draw_rect(const int x, const int y, const int w, const int h, const int r, const int g, const int b, const int a)
 {
     const SDL_FRect rect = {
-        static_cast<float>(x),
-        static_cast<float>(y),
-        static_cast<float>(w),
-        static_cast<float>(h)
+        static_cast<vfloat>(x),
+        static_cast<vfloat>(y),
+        static_cast<vfloat>(w),
+        static_cast<vfloat>(h)
     };
     return draw_rect(&rect, r, g, b, a);
 }
@@ -795,14 +795,14 @@ void Graphics::scroll_texture(SDL_Texture* texture, SDL_Texture* temp, const int
     const SDL_FRect src = {
         0.0f,
         0.0f,
-        static_cast<float>(texture_rect.w),
-        static_cast<float>(texture_rect.h)
+        static_cast<vfloat>(texture_rect.w),
+        static_cast<vfloat>(texture_rect.h)
     };
     const SDL_FRect dest = {
-        static_cast<float>(x),
-        static_cast<float>(y),
-        static_cast<float>(texture_rect.w),
-        static_cast<float>(texture_rect.h)
+        static_cast<vfloat>(x),
+        static_cast<vfloat>(y),
+        static_cast<vfloat>(texture_rect.w),
+        static_cast<vfloat>(texture_rect.h)
     };
 
     set_render_target(temp);
@@ -997,7 +997,7 @@ void Graphics::drawgui(void)
         }
         else
         {
-            const float tl_lerp = lerp(textboxes[i].prev_tl, textboxes[i].tl);
+            const vfloat tl_lerp = lerp(textboxes[i].prev_tl, textboxes[i].tl);
             const int r = textboxes[i].r * tl_lerp;
             const int g = textboxes[i].g * tl_lerp;
             const int b = textboxes[i].b * tl_lerp;
@@ -1218,10 +1218,10 @@ void Graphics::draw_texture(SDL_Texture* image, const int x, const int y)
     }
 
     const SDL_FRect dstrect = {
-        static_cast<float>(x),
-        static_cast<float>(y),
-        static_cast<float>(w),
-        static_cast<float>(h)
+        static_cast<vfloat>(x),
+        static_cast<vfloat>(y),
+        static_cast<vfloat>(w),
+        static_cast<vfloat>(h)
     };
 
     copy_texture(image, NULL, &dstrect);
@@ -1230,10 +1230,10 @@ void Graphics::draw_texture(SDL_Texture* image, const int x, const int y)
 void Graphics::draw_texture_part(SDL_Texture* image, const int x, const int y, const int x2, const int y2, const int w, const int h, const int scalex, const int scaley)
 {
     const SDL_FRect srcrect = {
-        static_cast<float>(x2),
-        static_cast<float>(y2),
-        static_cast<float>(w),
-        static_cast<float>(h)
+        static_cast<vfloat>(x2),
+        static_cast<vfloat>(y2),
+        static_cast<vfloat>(w),
+        static_cast<vfloat>(h)
     };
 
     int flip = SDL_FLIP_NONE;
@@ -1248,10 +1248,10 @@ void Graphics::draw_texture_part(SDL_Texture* image, const int x, const int y, c
     }
 
     const SDL_FRect dstrect = {
-        static_cast<float>(x),
-        static_cast<float>(y),
-        static_cast<float>(w * SDL_abs(scalex)),
-        static_cast<float>(h * SDL_abs(scaley))
+        static_cast<vfloat>(x),
+        static_cast<vfloat>(y),
+        static_cast<vfloat>(w * SDL_abs(scalex)),
+        static_cast<vfloat>(h * SDL_abs(scaley))
     };
 
     copy_texture(image, &srcrect, &dstrect, 0, NULL, (SDL_FlipMode) flip);
@@ -1936,7 +1936,7 @@ void Graphics::drawtrophytext(void)
     if (obj.trophytext < 15)
     {
         const int usethismult = lerp(obj.oldtrophytext, obj.trophytext);
-        brightness = (usethismult / 15.0) * 255;
+        brightness = usethismult * 17; /* == (usethismult / 15.0) * 255 */
     }
     else
     {
@@ -2034,7 +2034,7 @@ void Graphics::drawtrophytext(void)
 
 void Graphics::drawentities(void)
 {
-    const int yoff = map.towermode ? lerp(map.oldypos, map.ypos) : 0;
+    const int yoff = map.towermode ? lerp(map.oldypos, map.ypos) : vfloat(0);
 
     if (!map.custommode)
     {
@@ -2551,10 +2551,10 @@ void Graphics::drawbackground( int t )
 
         const int offset = (int) lerp(-3, 0);
         const SDL_FRect srcRect = {
-            8.0f + offset,
+            vfloat(8.0f) + offset,
             0.0f,
-            static_cast<float>(SCREEN_WIDTH_PIXELS),
-            static_cast<float>(SCREEN_HEIGHT_PIXELS)
+            static_cast<vfloat>(SCREEN_WIDTH_PIXELS),
+            static_cast<vfloat>(SCREEN_HEIGHT_PIXELS)
         };
 
         copy_texture(backgroundTexture, &srcRect, NULL);
@@ -2567,9 +2567,9 @@ void Graphics::drawbackground( int t )
         const int offset = (int) lerp(-3, 0);
         const SDL_FRect srcRect = {
             0.0f,
-            8.0f + offset,
-            static_cast<float>(SCREEN_WIDTH_PIXELS),
-            static_cast<float>(SCREEN_HEIGHT_PIXELS)
+            vfloat(8.0f) + offset,
+            static_cast<vfloat>(SCREEN_WIDTH_PIXELS),
+            static_cast<vfloat>(SCREEN_HEIGHT_PIXELS)
         };
 
         copy_texture(backgroundTexture, &srcRect, NULL);
@@ -2621,10 +2621,10 @@ void Graphics::drawbackground( int t )
         {
             const int temp = (i * 16) + backoffset;
             const SDL_FRect warprect = {
-                160.0f - temp,
-                120.0f - temp,
-                temp * 2.0f,
-                temp * 2.0f
+                vfloat(160.0f) - temp,
+                vfloat(120.0f) - temp,
+                vfloat(temp) * 2.0f,
+                vfloat(temp) * 2.0f
             };
             if (i % 2 == warpskip)
             {
@@ -2977,9 +2977,9 @@ void Graphics::drawtowerbackground(const TowerBG& bg_obj)
     const int offset = (int) lerp(-bg_obj.bscroll, 0);
     const SDL_FRect srcRect = {
         0.0f,
-        8.0f + offset,
-        static_cast<float>(SCREEN_WIDTH_PIXELS),
-        static_cast<float>(SCREEN_HEIGHT_PIXELS)
+        vfloat(8.0f) + offset,
+        static_cast<vfloat>(SCREEN_WIDTH_PIXELS),
+        static_cast<vfloat>(SCREEN_HEIGHT_PIXELS)
     };
 
     copy_texture(bg_obj.texture, &srcRect, NULL);
@@ -3040,7 +3040,7 @@ void Graphics::updatetowerbackground(TowerBG& bg_obj)
     set_render_target(target);
 }
 
-#define GETCOL_RANDOM (game.noflashingmode ? 0.5 : fRandom())
+#define GETCOL_RANDOM (game.noflashingmode ? vfloat(0.5) : fRandom())
 SDL_Color Graphics::getcol( int t )
 {
     // Setup predefinied colours as per our zany palette
@@ -3269,9 +3269,9 @@ void Graphics::menuoffrender(void)
     const int offset = (int) lerp(oldmenuoffset, menuoffset);
     const SDL_FRect offsetRect = {
         0.0f,
-        static_cast<float>(offset),
-        static_cast<float>(SCREEN_WIDTH_PIXELS),
-        static_cast<float>(SCREEN_HEIGHT_PIXELS)
+        static_cast<vfloat>(offset),
+        static_cast<vfloat>(SCREEN_WIDTH_PIXELS),
+        static_cast<vfloat>(SCREEN_HEIGHT_PIXELS)
     };
 
     if (copy_texture(menuTexture, NULL, &offsetRect) == 0)
@@ -3541,10 +3541,10 @@ void Graphics::screenshake(void)
     clear();
 
     const SDL_FRect shake = {
-        static_cast<float>(screenshake_x),
-        static_cast<float>(screenshake_y),
-        static_cast<float>(SCREEN_WIDTH_PIXELS),
-        static_cast<float>(SCREEN_HEIGHT_PIXELS)
+        static_cast<vfloat>(screenshake_x),
+        static_cast<vfloat>(screenshake_y),
+        static_cast<vfloat>(SCREEN_WIDTH_PIXELS),
+        static_cast<vfloat>(SCREEN_HEIGHT_PIXELS)
     };
 
     copy_texture(gameTexture, NULL, &shake);
@@ -3726,8 +3726,8 @@ void Graphics::draw_screenshot_border(void)
     const SDL_FRect rect_inner = {
         1.0f,
         1.0f,
-        width - 2.0f,
-        height - 2.0f
+        vfloat(width) - 2.0f,
+        vfloat(height) - 2.0f
     };
 
     if (game.screenshot_saved_success)

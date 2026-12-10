@@ -62,7 +62,14 @@ void xoshiro_seed(uint32_t s)
     seed(s0, s1, s2, s3);
 }
 
+#ifdef VVV_PORT
+unsigned int xoshiro_rand16(void)
+{
+    return xoshiro_next() >> 16;
+}
+#else
 float xoshiro_rand(void)
 {
     return ((float) xoshiro_next()) / ((float) UINT32_MAX);
 }
+#endif

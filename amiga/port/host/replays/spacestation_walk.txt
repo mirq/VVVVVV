@@ -1,0 +1,27 @@
+# VVVVVV host replay: title -> new game -> walk/flip in Space Station 1.
+# Format: "<ticks> [ACTION...]" = hold the actions for that many ticks (see host_main.cpp).
+# Menus use FLIP (space) as "accept".
+5                # preloader
+2 FLIP           # skip preloader
+20
+2 FLIP           # main menu: Play
+20
+2 FLIP           # (new game / confirmation)
+40
+2 FLIP           # start
+60               # intro
+80 R             # walk right
+3 FLIP
+40               # fall up
+80 L
+3 FLIP
+40
+120 R
+3 FLIP
+40
+150 R
+3 FLIP
+60
+200 L
+3 FLIP
+100 R

@@ -1,7 +1,9 @@
 #define GAME_DEFINITION
 #include "Game.h"
 
+#ifndef VVV_PORT
 #include <sstream>
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include <tinyxml2.h>
@@ -109,6 +111,7 @@ static bool GetButtonFromString(const char *pText, SDL_GamepadButton *button)
     return false;
 }
 
+#ifndef VVV_PORT /* tinyxml2 save code replaced by amiga/port/src/GameSave.cpp */
 // Unfortunate forward-declare... My hands are pretty tied
 static void loadthissummary(
     const char* filename,
@@ -135,6 +138,7 @@ static struct Game::Summary get_summary(
 
     return summary;
 }
+#endif /* !VVV_PORT */
 
 void Game::init(void)
 {
@@ -325,12 +329,16 @@ void Game::init(void)
 
     saveFilePath = FILESYSTEM_getUserSaveDirectory();
 
+#ifdef VVV_PORT
+    loadsummary();
+#else
     tinyxml2::XMLDocument doc;
     last_quicksave = get_summary("saves/qsave.vvv", "qsave.vvv", doc);
 
 
     tinyxml2::XMLDocument docTele;
     last_telesave = get_summary("saves/tsave.vvv", "tsave.vvv", doc);
+#endif
 
     screenshake = flashlight = 0 ;
 
@@ -512,6 +520,7 @@ void Game::deletecustomlevelstats(void)
 
 #define LOAD_ARRAY(ARRAY_NAME) LOAD_ARRAY_RENAME(ARRAY_NAME, ARRAY_NAME)
 
+#ifndef VVV_PORT /* tinyxml2 save code replaced by amiga/port/src/GameSave.cpp */
 void Game::loadcustomlevelstats(void)
 {
     tinyxml2::XMLDocument doc;
@@ -647,7 +656,9 @@ void Game::loadcustomlevelstats(void)
         }
     }
 }
+#endif /* !VVV_PORT */
 
+#ifndef VVV_PORT /* tinyxml2 save code replaced by amiga/port/src/GameSave.cpp */
 void Game::savecustomlevelstats(void)
 {
     tinyxml2::XMLDocument doc;
@@ -708,6 +719,7 @@ void Game::savecustomlevelstats(void)
         vlog_error("Failed: %s%s", saveFilePath, "levelstats.vvv");
     }
 }
+#endif /* !VVV_PORT */
 
 void Game::levelcomplete_textbox(void)
 {
@@ -748,7 +760,7 @@ static void compute_crewmate_textbox(textboxclass* THIS)
 
     THIS->addline("");
     THIS->centertext();
-    float spaces_per_8 = font::len(PR_FONT_INTERFACE, " ")/8.0f;
+    vfloat spaces_per_8 = vfloat(font::len(PR_FONT_INTERFACE, " "))/8.0f;
     THIS->pad(SDL_ceilf(5/spaces_per_8), SDL_ceilf(2/spaces_per_8));
     if (!THIS->sprites.empty())
     {
@@ -4655,6 +4667,7 @@ void Game::unlocknum( int t )
 
 static bool stats_loaded = false;
 
+#ifndef VVV_PORT /* tinyxml2 save code replaced by amiga/port/src/GameSave.cpp */
 void Game::loadstats(struct ScreenSettings* screen_settings)
 {
     tinyxml2::XMLDocument doc;
@@ -4985,6 +4998,7 @@ void Game::deserializesettings(tinyxml2::XMLElement* dataNode, struct ScreenSett
 
     setdefaultcontrollerbuttons();
 }
+#endif /* !VVV_PORT */
 
 bool Game::savestats(bool sync /*= true*/)
 {
@@ -4995,6 +5009,7 @@ bool Game::savestats(bool sync /*= true*/)
     return savestats(&screen_settings, sync);
 }
 
+#ifndef VVV_PORT /* tinyxml2 save code replaced by amiga/port/src/GameSave.cpp */
 bool Game::savestats(const struct ScreenSettings* screen_settings, bool sync /*= true*/)
 {
     tinyxml2::XMLDocument doc;
@@ -5086,6 +5101,7 @@ bool Game::savestats(const struct ScreenSettings* screen_settings, bool sync /*=
 
     return FILESYSTEM_saveTiXml2Document("saves/unlock.vvv", doc, sync);
 }
+#endif /* !VVV_PORT */
 
 bool Game::savestatsandsettings(void)
 {
@@ -5106,6 +5122,7 @@ void Game::savestatsandsettings_menu(void)
     }
 }
 
+#ifndef VVV_PORT /* tinyxml2 save code replaced by amiga/port/src/GameSave.cpp */
 void Game::serializesettings(tinyxml2::XMLElement* dataNode, const struct ScreenSettings* screen_settings)
 {
     tinyxml2::XMLDocument& doc = xml::get_document(dataNode);
@@ -5244,9 +5261,11 @@ void Game::serializesettings(tinyxml2::XMLElement* dataNode, const struct Screen
 
     xml::update_tag(dataNode, "checkpoint_saving", (int) checkpoint_saving);
 }
+#endif /* !VVV_PORT */
 
 static bool settings_loaded = false;
 
+#ifndef VVV_PORT /* tinyxml2 save code replaced by amiga/port/src/GameSave.cpp */
 void Game::loadsettings(struct ScreenSettings* screen_settings)
 {
     tinyxml2::XMLDocument doc;
@@ -5275,6 +5294,7 @@ void Game::loadsettings(struct ScreenSettings* screen_settings)
 
     deserializesettings(dataNode, screen_settings);
 }
+#endif /* !VVV_PORT */
 
 bool Game::savesettings(void)
 {
@@ -5285,6 +5305,7 @@ bool Game::savesettings(void)
     return savesettings(&screen_settings);
 }
 
+#ifndef VVV_PORT /* tinyxml2 save code replaced by amiga/port/src/GameSave.cpp */
 bool Game::savesettings(const struct ScreenSettings* screen_settings)
 {
     tinyxml2::XMLDocument doc;
@@ -5319,6 +5340,7 @@ bool Game::savesettings(const struct ScreenSettings* screen_settings)
 
     return FILESYSTEM_saveTiXml2Document("saves/settings.vvv", doc);
 }
+#endif /* !VVV_PORT */
 
 void Game::customstart(void)
 {
@@ -5541,6 +5563,7 @@ void Game::starttrial( int t )
     lifeseq = 0;
 }
 
+#ifndef VVV_PORT /* tinyxml2 save code replaced by amiga/port/src/GameSave.cpp */
 void Game::loadquick(void)
 {
     tinyxml2::XMLDocument doc;
@@ -6115,6 +6138,7 @@ void Game::loadsummary(void)
         loadthissummary("qsave.vvv", &last_quicksave, doc);
     }
 }
+#endif /* !VVV_PORT */
 
 void Game::initteleportermode(void)
 {
@@ -6130,6 +6154,7 @@ void Game::initteleportermode(void)
     }
 }
 
+#ifndef VVV_PORT /* tinyxml2 save code replaced by amiga/port/src/GameSave.cpp */
 bool Game::savetele(void)
 {
     if (map.custommode || inspecial())
@@ -6550,6 +6575,7 @@ void Game::loadtele(void)
 
     readmaingamesave("tsave.vvv", doc);
 }
+#endif /* !VVV_PORT */
 
 std::string Game::unrescued(void)
 {

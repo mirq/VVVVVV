@@ -2,6 +2,7 @@
 #define ENT_H
 
 #include <SDL3/SDL.h>
+#include "VFloat.h"
 
 #define        rn( rx,  ry) ((rx) + ((ry) * 100))
 
@@ -58,15 +59,15 @@ public:
     int size, tile, rule;
     int state, statedelay;
     int behave, animate;
-    float para;
+    vfloat para;
     int life;
     int colour; // As out-of-bounds colours are allowed, this should be an int instead of an EnemyColour.
 
     //Position and velocity
     int oldxp, oldyp;
-    float ax, ay, vx, vy;
+    vfloat ax, ay, vx, vy;
     int cx, cy, w, h;
-    float newxp, newyp;
+    vfloat newxp, newyp;
     bool isplatform;
     int x1,y1,x2,y2;
     //Collision Rules
