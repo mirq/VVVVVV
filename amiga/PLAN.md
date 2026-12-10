@@ -71,7 +71,8 @@ because the same code also runs on little-endian Linux.
       rewritten level sources; verified against the originals (`run_check.sh`).
 - [ ] Graphics: tiles/tiles2/tiles3 to planar with per-room palettes; sprites/flipsprites to
       1bpp masks; font to 1bpp glyphs; teleporter, minimap, endings.
-- [ ] Sound effects to 8-bit mono ptplayer samples.
+- [x] Sound effects to ptplayer .sfx v2 (`amiga/tools/audio/make_sfx.py`): 28 effects,
+      11025 Hz (8000 Hz for 4 long jingles), 162,454 bytes chip total.
 - [ ] Music: decide format (see Phase 6).
 
 ### Phase 2 — Compat layer and host build
@@ -118,3 +119,4 @@ because the same code also runs on little-endian Linux.
 | 2026-12-10 | Make and Play `data.zip` fetched to `~/vvvvvv-data` (not in git) | lead | 21 PNGs, 29 WAVs, `vvvvvvmusic.vvv` |
 | 2026-12-10 | Bartman g++ freestanding compile test; found no libgcc (soft float missing) | lead | `__mulsf3` undefined in test object |
 | 2026-12-10 | `extract_rooms.py`, `roompack.c`, verification harness | lead | `PASS: 746014 dump lines identical`, all 426 entries requested |
+| 2026-12-10 | `make_sfx.py` sound effect converter | lead | manifest: 28 files, 162,454 bytes; `00.sfx` header = v2, 517 words, 11025 Hz, raw, first word 0 |
