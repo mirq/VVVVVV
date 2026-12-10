@@ -14,7 +14,7 @@
  *               scmprogress,frames,seconds,minutes,hours,deathcounts,totalflips,
  *               hardestroomdeaths,hardestroom_x,hardestroom_y,currentsong
  *               (all s32) | flags u8: hardestroom_specialname, finalmode,
- *               finalstretch, showtargets | string(teleportscript) | string(hardestroom)
+ *               finalstretch, showtargets, hardestroom_finalstretch | string(teleportscript) | string(hardestroom)
  *               string = u8 length + bytes
  */
 #include "Game.h"
@@ -104,7 +104,7 @@ struct Game::Summary Game::writemaingamesave(unsigned char* out, size_t* len)
     w.s32(frames); w.s32(seconds); w.s32(minutes); w.s32(hours); w.s32(deathcounts); w.s32(totalflips);
     w.s32(hardestroomdeaths); w.s32(hardestroom_x); w.s32(hardestroom_y);
     w.s32(music.nicefade ? music.nicechange : music.currentsong);
-    w.u8(hardestroom_specialname); w.u8(map.finalmode); w.u8(map.finalstretch); w.u8(map.showtargets);
+    w.u8(hardestroom_specialname); w.u8(map.finalmode); w.u8(map.finalstretch); w.u8(map.showtargets); w.u8(hardestroom_finalstretch);
     w.str(teleportscript); w.str(hardestroom);
     memcpy(out, w.b, w.n); *len = w.n;
     fill_summary(&summary, this);
@@ -125,8 +125,8 @@ bool Game::readmaingamesave(const unsigned char* data, size_t len)
     hardestroomdeaths = r.s32(); hardestroom_x = r.s32(); hardestroom_y = r.s32();
     int song = r.s32();
     hardestroom_specialname = r.u8(); map.finalmode = r.u8(); map.finalstretch = r.u8(); map.showtargets = r.u8();
+    hardestroom_finalstretch = r.u8();
     teleportscript = r.str(); hardestroom = r.str();
-    hardestroom_finalstretch = false;
     if (!r.ok) { vlog_error("save truncated"); return false; }
     if (song != -1) music.play(song);
     if (map.finalmode) { map.final_colormode = false; map.final_mapcol = 0; map.final_colorframe = 0; }

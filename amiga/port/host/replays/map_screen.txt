@@ -1,0 +1,6 @@
+# open the map screen (ENTER) while in a room, then close it
+30
+2 ENTER
+40
+2 ENTER
+30

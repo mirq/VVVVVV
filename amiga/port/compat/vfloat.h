@@ -22,6 +22,9 @@ static inline float vf_floor(float a) { int i = (int)a; return (a < (float)i) ? 
 
 #include <stdint.h>
 
+#ifndef VF_TOL
+#define VF_TOL 16 /* raw units (1/65536) */
+#endif
 class vfloat
 {
 public:
@@ -31,13 +34,17 @@ public:
     constexpr vfloat(int i) : v((int32_t)((uint32_t)i << 16)) {}
     constexpr vfloat(unsigned int i) : v((int32_t)(i << 16)) {}
     constexpr vfloat(long i) : v((int32_t)((uint32_t)i << 16)) {}
-    constexpr vfloat(float f) : v((int32_t)(f * 65536.0f)) {}
-    constexpr vfloat(double f) : v((int32_t)(f * 65536.0)) {}
+    constexpr vfloat(float f) : v((int32_t)(f * 65536.0f + (f < 0 ? -0.5f : 0.5f))) {} /* round to nearest: float literals such as 1.1f are slightly ABOVE the decimal; truncating would flip equality tests that float resolves upward */
+    constexpr vfloat(double f) : v((int32_t)(f * 65536.0 + (f < 0 ? -0.5 : 0.5))) {}
 
     static constexpr vfloat raw(int32_t r) { vfloat x; x.v = r; return x; }
 
     /* truncates toward zero, like (int)float */
-    constexpr operator int() const { return v < 0 ? -((-v) >> 16) : (v >> 16); }
+    /* Truncation toward zero, but values within VF_TOL of the next integer snap to it:
+     * the original float code does decimal arithmetic (3 - 1.1 - 1 - 1 ...) whose float
+     * rounding noise (~1e-7) lands exactly on integers; our 16.16 constants carry ~1e-5
+     * error and would fall just below. */
+    constexpr operator int() const { return v < 0 ? -((-v + VF_TOL) >> 16) : ((v + VF_TOL) >> 16); }
     constexpr explicit operator bool() const { return v != 0; }
     constexpr explicit operator unsigned int() const { return (unsigned int)(int)(*this); }
     constexpr explicit operator long() const { return (int)(*this); }
@@ -93,12 +100,13 @@ public:
     friend constexpr vfloat operator-(vfloat a, vfloat b) { return raw(a.v - b.v); }
     friend inline vfloat operator*(vfloat a, vfloat b) { return raw(mul(a.v, b.v)); }
     friend inline vfloat operator/(vfloat a, vfloat b) { return raw(div(a.v, b.v)); }
-    friend constexpr bool operator<(vfloat a, vfloat b) { return a.v < b.v; }
-    friend constexpr bool operator>(vfloat a, vfloat b) { return a.v > b.v; }
-    friend constexpr bool operator<=(vfloat a, vfloat b) { return a.v <= b.v; }
-    friend constexpr bool operator>=(vfloat a, vfloat b) { return a.v >= b.v; }
-    friend constexpr bool operator==(vfloat a, vfloat b) { return a.v == b.v; }
-    friend constexpr bool operator!=(vfloat a, vfloat b) { return a.v != b.v; }
+    /* comparisons are tolerant by VF_TOL (see operator int) */
+    friend constexpr bool operator<(vfloat a, vfloat b) { return a.v < b.v - VF_TOL; }
+    friend constexpr bool operator>(vfloat a, vfloat b) { return a.v > b.v + VF_TOL; }
+    friend constexpr bool operator<=(vfloat a, vfloat b) { return a.v <= b.v + VF_TOL; }
+    friend constexpr bool operator>=(vfloat a, vfloat b) { return a.v >= b.v - VF_TOL; }
+    friend constexpr bool operator==(vfloat a, vfloat b) { return a.v >= b.v - VF_TOL && a.v <= b.v + VF_TOL; }
+    friend constexpr bool operator!=(vfloat a, vfloat b) { return !(a == b); }
 };
 
 

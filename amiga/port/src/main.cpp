@@ -1,5 +1,6 @@
 #include <SDL3/SDL.h>
 
+extern "C" void vvv_name_texture(SDL_Texture*, const char*);
 #include "ButtonGlyphs.h"
 #include "CustomLevels.h"
 #include "DeferCallbacks.h"
@@ -432,6 +433,18 @@ bool vvv_port_init(void)
     game.createmenu(Menu::mainmenu);
 
     graphics.create_buffers();
+    {
+        vvv_name_texture(graphics.gameTexture, "game");
+        vvv_name_texture(graphics.gameplayTexture, "gameplay");
+        vvv_name_texture(graphics.menuTexture, "menu");
+        vvv_name_texture(graphics.ghostTexture, "ghost");
+        vvv_name_texture(graphics.tempShakeTexture, "shake");
+        vvv_name_texture(graphics.foregroundTexture, "foreground");
+        vvv_name_texture(graphics.backgroundTexture, "background");
+        vvv_name_texture(graphics.tempScrollingTexture, "tempscroll");
+        vvv_name_texture(graphics.towerbg.texture, "towerbg");
+        vvv_name_texture(graphics.titlebg.texture, "titlebg");
+    }
 
     if (game.skipfakeload)
         game.gamestate = TITLEMODE;

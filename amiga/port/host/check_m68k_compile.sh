@@ -14,7 +14,8 @@ CORE=$ROOT/amiga/game/src/core
 mkdir -p "$W"; rm -f "$W"/*.o "$W"/*.log
 python3 "$ROOT/amiga/tools/levels/extract_rooms.py" --src "$ROOT/desktop_version/src" --out "$W/levels" >/dev/null || exit 1
 sh "$HERE/mkview.sh" "$ROOT" "$W/view" "$W/levels" || exit 1
-COMMON="-mcpu=68000 -O2 -ffreestanding -fno-exceptions -fno-rtti -fno-threadsafe-statics -w -DVVV_PORT -I$ROOT/amiga/port/compat -I$W/view -I$CORE -isystem $ACE"
+OPT=${OPT:--O2}   # e.g. OPT=-Os
+COMMON="-mcpu=68000 $OPT -ffreestanding -fno-exceptions -fno-rtti -fno-threadsafe-statics -w -DVVV_PORT -I$ROOT/amiga/port/compat -I$W/view -I$CORE -isystem $ACE"
 CXXFLAGS="-x c++ -std=c++17 -nostdinc++ $COMMON"
 LOGIC="CWrappers preloader Ent Entity Map Logic Game Script Scripts TerminalScripts Input Textbox BlockV UtilityClass Render RenderFixed Graphics GraphicsUtil Spacestation2 Otherlevel Labclass WarpClass Finalclass Tower"
 PLAT="GameSave Music Localization Font CustomLevels Editor PortStubs GraphicsResources Screen KeyPoll ButtonGlyphs BinaryBlob main"
@@ -43,7 +44,10 @@ comm -23 "$W/undef_all.txt" "$W/defined.txt" > "$W/undef.txt"
 grep -v '^_Z' "$W/undef.txt" | tr '\n' ' '; echo
 echo "== undefined C++ (mangled) not defined in any object: $(grep -c '^_Z' "$W/undef.txt")"
 grep '^_Z' "$W/undef.txt" | head -20
-echo "== size"
+echo "== top 15 bss/data symbols (objdump -t, size sorted)"
+OBJDUMP=$BIN/../m68k-amiga-elf/bin/objdump
+for o in "$W"/*.o; do $OBJDUMP -t "$o" 2>/dev/null | awk -v f="$(basename $o)" '$4==".bss"||$4==".data"||$4==".bss.*"||($4 ~ /^\.(bss|data)/) {printf "%d %s %s %s\n", strtonum("0x"$5), $4, $NF, f}'; done | sort -rn | head -15
+echo "== size ($OPT)"
 $SIZE -t "$W"/*.o | tail -1
 $SIZE "$W"/*.o | sort -k1 -n -r | head -12
 exit $fail

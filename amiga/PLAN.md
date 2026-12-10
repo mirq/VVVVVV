@@ -90,15 +90,21 @@ because the same code also runs on little-endian Linux.
       (1000 ticks). Weak test: little physics variety yet.
 - [x] All reused logic compiles with Bartman for 68000: 44 objects, zero soft-float symbols,
       769 KB text (`amiga/port/host/check_m68k_compile.sh`).
-- [~] Pixel-accurate host renderer (reference frames + draw statistics).
-- [~] Wider physics replays (flips, deaths, platforms, warp, tower); memory trimming
-      (bss currently ~2 MB from the custom-level stub); save round-trip test.
+- [x] Pixel-accurate host renderer (`--dump-frames`, `--draw-stats`); reference frames in
+      `amiga/doc/ref`; analysis in `amiga/port/RENDER_NOTES.md`.
+- [x] 21 physics replays (`compare_float_fixed.sh`): 18 identical every tick. 3 diverge by
+      <= 4 px for 5-30 ticks then re-converge: a friction tie (|vx| == 1.1 exactly in fixed,
+      just below in IEEE float). Accepted; exact match would need IEEE soft-float (~10x cost).
+- [x] Memory: bss 2.07 MB -> 128 KB (trimmed custom-level stub); -Os text 439 KB.
+- [x] Save round-trip test (telesave + quicksave, fresh process reload): PASS, 0 diffs.
 
 ### Phase 3 — First playable on the Amiga
 - [x] ACE skeleton (CMake, Bartman, 68000), view, palettes, file loading: room browser
       `amiga/game` matches reference renders (screens in `amiga/doc/screens`).
-- [ ] Room draw speed: currently 2549 raster lines (~160 ms) per full room; target < 1 frame
-      per page using blitter or unrolled CPU copies.
+- [~] Room draw speed: 2549 -> 1449 raster lines (~93 ms) for Outer Hull (765 tiles): display
+      off while assembling, clear only drawn area, unrolled `move.b (a0)+,d16(a1)` (16 cycles
+      per byte). The CPU floor is about 32 x 16 cycles per tile; further gains need fewer tiles
+      written (e.g. diffing against the previous room) or fast RAM.
 - [ ] Retained-mode renderer: tiles, mono-bob sprites, text, dirty-rect restore.
 - [ ] Input (joystick + keyboard), 25 Hz tick, room transitions, death/respawn.
 - [ ] Exit: Space Station 1 playable in FS-UAE at steady 25 Hz.
@@ -125,7 +131,7 @@ plays effects only. Hand-made MODs can replace streaming later.
 - [ ] Title/options/time trials/credits, memory audit, 512K-chip pass, LHA + ADF packaging.
 
 ## Risks
-- Fixed-point physics drift (trace comparison gate in Phase 2).
+- Fixed-point physics: rare 2-4 px transient drift at a friction tie (see Phase 2).
 - Executable size of the original logic on the 68000 (measure in Phase 3).
 - Rooms needing more colours than the slot table.
 - Room-change hitch (estimated 0.15-0.25 s).
@@ -147,5 +153,7 @@ plays effects only. Hand-made MODs can replace streaming later.
 | 2026-12-10 | Phase 2 compat layer + host build (commit 09c154c9) | amiga-mid-dev (Sonnet 5.5 via venice; first attempt on the default provider failed with ECONNREFUSED) | lead re-ran: both builds OK, `cmp` traces IDENTICAL, m68k check 769177 text / no soft-float |
 | 2026-12-10 | Gfx converters, colour report, ACE room browser (commit 6e1384bb) | amiga-code-expert-astra (stopped at its usage limit before writing its README) | lead rebuilt with Bartman 68000 (exe 39 KB), booted in FS-UAE: Space Station room identical to reference |
 | 2026-12-10 | Lab-room colour reduction, V6IM image converter | amiga-junior-dev | lead rebuilt: all gfx round-trip PASS, `PASS: 426 room metadata records`, exe builds |
+| 2026-12-10 | Host pixel renderer, 21 physics replays, memory trim, save test | amiga-mid-dev (Sonnet 5.5 via venice) | lead re-ran: 18/21 IDENTICAL (3 known ties), `SAVE TEST PASS`, -Os 439467 text / 128012 bss, no soft-float |
+| 2026-12-10 | Room draw 2549 -> 1449 lines | lead | FS-UAE A500 status line `DRAW 1449 L`, picture identical |
 | 2026-12-10 | Paula audio driver (compile-only) | lead | Bartman -Wall -Wextra clean; .text 0x8ae bytes |
 | 2026-12-10 | `make_sfx.py` sound effect converter | lead | manifest: 28 files, 162,454 bytes; `00.sfx` header = v2, 517 words, 11025 Hz, raw, first word 0 |

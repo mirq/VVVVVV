@@ -3,7 +3,13 @@
 #include "Font.h"
 #include <string.h>
 
-extern "C" void vvv_font_print(unsigned flags, int x, int y, const char* text, int r, int g, int b);
+#include "Graphics.h"
+#include "GraphicsResources.h"
+#include "UTF8.h"
+#include "UtilityClass.h"
+SDL_Texture* LoadImage(const char* filename, TextureLoadType type);
+extern "C" void vvv_name_texture(SDL_Texture* t, const char* name);
+static SDL_Texture* s_fonttex = NULL;
 
 namespace font
 {
@@ -23,7 +29,10 @@ bool level_font_is_main_idx(uint8_t) { return true; }
 void set_level_font(const char*) {}
 void set_level_font_interface(void) {}
 void set_level_font_new(void) {}
-void load_main(void) {}
+void load_main(void)
+{
+    if (s_fonttex == NULL) { s_fonttex = LoadImage("graphics/font.png", TEX_WHITE); vvv_name_texture(s_fonttex, "font"); }
+}
 void load_custom(const char*) {}
 void unload_custom(void) {}
 void destroy(void) {}
@@ -90,13 +99,51 @@ int len(uint32_t flags, const char* text)
 int height(uint32_t flags) { return 8 * scale_of(flags); }
 bool is_rtl(uint32_t) { return false; }
 
+/* glyph index in font.png (16x16 grid of 8x8): 0x00-0x7F -> 0-127, 0xA0-0x17F -> 128-383 */
+static int glyph_idx(uint32_t cp)
+{
+    if (cp < 0x80) return (int)cp;
+    if (cp >= 0xA0 && cp <= 0x17F) return 128 + (int)(cp - 0xA0);
+    return '?';
+}
+
 void print(uint32_t flags, int x, int y, const char* text, uint8_t r, uint8_t g, uint8_t b)
 {
-    vvv_font_print(flags, x, y, text, r, g, b);
+    if (s_fonttex == NULL) return;
+    const int scale = scale_of(flags);
+    const int bri = (~(flags >> 8)) & 0xff;
+    const int cen = ((flags >> 18) & 3);
+    if (cen == 1 || cen == 2)
+    {
+        const int tl = len(flags, text);
+        if (cen == 1) { if (x == -1) x = 160; x -= tl / 2; if (x < 0) x = 0; }
+        else x -= tl;
+    }
+    if ((flags & PR_BOR) && !graphics.notextoutline)
+    {
+        static const int off[4][2] = {{0,-1},{-1,0},{1,0},{0,1}};
+        for (int i = 0; i < 4; i++)
+            print(flags & ~(PR_BOR | (3u << 18)), x + off[i][0] * scale, y + off[i][1] * scale, text, 0, 0, 0);
+    }
+    if (flags & PR_FULLBOR)
+    {
+        static const int off[8][2] = {{0,-1},{-1,0},{1,0},{0,1},{-1,-1},{1,1},{-1,1},{1,-1}};
+        for (int i = 0; i < 8; i++)
+            print(flags & ~(PR_FULLBOR | (3u << 18)), x + off[i][0] * scale, y + off[i][1] * scale, text, 0, 0, 0);
+    }
+    if (bri < 255) { r = r * bri / 255; g = g * bri / 255; b = b * bri / 255; }
+    const char* p = text;
+    uint32_t cp;
+    int pos = 0;
+    while ((cp = UTF8_next(&p)))
+    {
+        graphics.draw_grid_tile(s_fonttex, glyph_idx(cp), x + pos, y, 8, 8, r, g, b, scale, scale * (graphics.flipmode ? -1 : 1));
+        pos += 8 * scale;
+    }
 }
 void print(uint32_t flags, int x, int y, const std::string& text, uint8_t r, uint8_t g, uint8_t b)
 {
-    vvv_font_print(flags, x, y, text.c_str(), r, g, b);
+    print(flags, x, y, text.c_str(), r, g, b);
 }
 int print_wrap(uint32_t flags, int x, int y, const char* text, uint8_t r, uint8_t g, uint8_t b, int linespacing, int maxwidth)
 {
@@ -109,7 +156,7 @@ int print_wrap(uint32_t flags, int x, int y, const char* text, uint8_t r, uint8_
     {
         size_t j = w.find('\n', i);
         std::string line = w.substr(i, j == std::string::npos ? std::string::npos : j - i);
-        vvv_font_print(flags, x, y + lines * linespacing, line.c_str(), r, g, b);
+        print(flags, x, y + lines * linespacing, line.c_str(), r, g, b);
         lines++;
         if (j == std::string::npos) break;
         i = j + 1;

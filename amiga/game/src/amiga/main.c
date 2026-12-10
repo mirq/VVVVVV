@@ -16,7 +16,8 @@
 #define HEIGHT 256
 #define MARGIN 32
 #define BPP 5
-#define STRIDE (WIDTH / 8 * BPP)
+#define PLANE_ROW (WIDTH / 8)
+#define STRIDE (PLANE_ROW * BPP)
 #define TILE_LIMIT 1200
 #define ROOM_LIMIT 426
 #define RG_FIXED 84
@@ -220,26 +221,35 @@ static void showRoom(UWORD id) {
 	}
 	/* Measure full clear + static room assembly, with display DMA still on.
 	 * Pack decoding, labels, two-page copies, and VBL waits are excluded. */
+	/* Bitplane DMA off while assembling: with 5 lores planes the display steals CPU
+	 * cycles, and without fast RAM all code and data share that bus. */
+	viewLoad(0);
 	ULONG start = rasterStamp();
-	blitRect(s_pristine, 0, 0, WIDTH, HEIGHT, 0);
+	/* Only the parts that are ever drawn: status row, 320x240 room area, name row. */
+	blitRect(s_pristine, MARGIN, 0, 320, HEIGHT, 0);
 	blitWait();
 	if(!(be16(s_record + 2) & 1)) {
-		for(UWORD ty = 0; ty < 30; ++ty) {
-			for(UWORD tx = 0; tx < 40; ++tx) {
-				WORD tile = room[ty * 40 + tx];
+		/* Interleaved bitmap: plane p of row r is at r * STRIDE + p * PLANE_ROW, so every
+		 * byte of a tile has a constant offset from its top-left byte. The source is
+		 * plane-major (8 rows of plane 0, then plane 1...), read sequentially. */
+		const WORD *pTile = room;
+		UBYTE *pRow = s_pristine->Planes[0] + 8 * STRIDE + MARGIN / 8;
+		for(UWORD ty = 0; ty < 30; ++ty, pRow += 8 * STRIDE) {
+			UBYTE *dst = pRow;
+			for(UWORD tx = 0; tx < 40; ++tx, ++dst) {
+				WORD tile = *pTile++;
 				if(tile <= 0) continue;
 				if(tile >= TILE_LIMIT) roompack_fatal("tile index", id);
 				const UBYTE *src = s_tilePointers[tile];
-				ULONG off = (ULONG)(ty * 8 + 8) * s_pristine->BytesPerRow + tx + MARGIN / 8;
-				for(UWORD p = 0; p < 4; ++p) {
-					UBYTE *dst = s_pristine->Planes[p] + off;
-					/* Fixed-size unroll: eight aligned tile bytes, no per-pixel work. */
-					dst[0] = src[0]; dst[STRIDE] = src[1];
-					dst[2 * STRIDE] = src[2]; dst[3 * STRIDE] = src[3];
-					dst[4 * STRIDE] = src[4]; dst[5 * STRIDE] = src[5];
-					dst[6 * STRIDE] = src[6]; dst[7 * STRIDE] = src[7];
-					src += 8;
-				}
+				/* move.b (a1)+,d16(a0): 16 cycles per byte vs 20 for the d16(a1) form
+				 * GCC picks. Offsets: r * STRIDE + p * PLANE_ROW. */
+#define TB(p, r) "move.b (%0)+," #r "*240+" #p "*48(%1)\n\t"
+#define TP(p) TB(p, 0) TB(p, 1) TB(p, 2) TB(p, 3) TB(p, 4) TB(p, 5) TB(p, 6) TB(p, 7)
+				_Static_assert(STRIDE == 240 && PLANE_ROW == 48, "tile asm offsets");
+				__asm__ volatile(TP(0) TP(1) TP(2) TP(3)
+					: "+a"(src) : "a"(dst) : "memory");
+#undef TP
+#undef TB
 			}
 		}
 	}

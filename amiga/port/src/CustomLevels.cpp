@@ -7,7 +7,7 @@ customlevelclass::customlevelclass(void)
 {
     levmusic = 0; mapwidth = mapheight = 5; rtl = false; version = 0;
     onewaycol_override = false; textboxlimit_fix = false; player_colour = 0;
-    for (int i = 0; i < numrooms; i++) { roomproperties[i].tileset = 0; }
+    roomproperties[0].tileset = 0;
 }
 void customlevelclass::reset(void) {}
 const int* customlevelclass::loadlevel(int, int) { return contents; }

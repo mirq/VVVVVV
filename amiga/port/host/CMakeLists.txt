@@ -48,6 +48,23 @@ list(APPEND SRCS ${CORE_DIR}/roompack.c
     ${CMAKE_CURRENT_SOURCE_DIR}/host_main.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/sdl_backend.cpp)
 
+# lodepng (git submodule third_party/lodepng, or ACE's copy) in a normal-libstdc++ library
+set(LODEPNG_CANDIDATES ${REPO_DIR}/third_party/lodepng $ENV{LODEPNG_DIR} $ENV{HOME}/ace/ACE/tools/src/common)
+foreach(d ${LODEPNG_CANDIDATES})
+    if(NOT LODEPNG_DIR AND EXISTS ${d}/lodepng.cpp)
+        set(LODEPNG_DIR ${d})
+    endif()
+endforeach()
+if(NOT LODEPNG_DIR)
+    message(FATAL_ERROR "lodepng.cpp not found (init the submodule or set LODEPNG_DIR)")
+endif()
+# copy: ACE's directory also has an endian.h that would shadow the system one
+file(COPY ${LODEPNG_DIR}/lodepng.cpp ${LODEPNG_DIR}/lodepng.h DESTINATION ${CMAKE_BINARY_DIR}/lodepng)
+add_library(vvv_png STATIC ${CMAKE_BINARY_DIR}/lodepng/lodepng.cpp ${CMAKE_CURRENT_SOURCE_DIR}/png_host.cpp)
+target_include_directories(vvv_png PRIVATE ${CMAKE_BINARY_DIR}/lodepng)
+set_target_properties(vvv_png PROPERTIES CXX_STANDARD 17)
+target_compile_options(vvv_png PRIVATE -w -O2)
+
 add_executable(vvvvvv_host ${SRCS})
 target_compile_definitions(vvvvvv_host PRIVATE VVV_PORT "VVV_DEFAULT_PAK=\"${GEN_DIR}/rooms.pak\"")
 if(VVV_VFLOAT_FLOAT)
@@ -64,4 +81,4 @@ set_source_files_properties(
     ${VIEW_DIR}/Spacestation2.cpp ${VIEW_DIR}/Otherlevel.cpp ${VIEW_DIR}/Labclass.cpp
     ${VIEW_DIR}/WarpClass.cpp ${VIEW_DIR}/Finalclass.cpp ${VIEW_DIR}/Tower.cpp
     PROPERTIES COMPILE_OPTIONS "-include;${CORE_DIR}/roompack.h")
-target_link_libraries(vvvvvv_host PRIVATE -lstdc++ -lm)
+target_link_libraries(vvvvvv_host PRIVATE vvv_png -lstdc++ -lm)
