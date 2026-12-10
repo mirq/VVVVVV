@@ -42,6 +42,14 @@ void gamerenderfixed(void)
     {
         for (size_t i = 0; i < obj.entities.size(); i++)
         {
+#ifdef VVV_PORT
+            /* visualonground/visualonroof are only read for humanoids (animateentities) */
+            if (!obj.entities[i].ishumanoid())
+            {
+                obj.animateentities(i);
+                continue;
+            }
+#endif
             if (obj.entitycollidefloor(i))
             {
                 obj.entities[i].visualonground = 2;

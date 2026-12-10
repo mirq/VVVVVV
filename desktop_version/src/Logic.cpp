@@ -154,6 +154,15 @@ void gamelogic(void)
         size_t i;
         for (i = 0; i < obj.entities.size(); ++i)
         {
+#ifdef VVV_PORT
+            /* onground/onroof are only ever read for humanoids (player and crew): skip the two
+             * wall tests for platforms, enemies... (68000: ~1,500 cycles each) */
+            if (!obj.entities[i].ishumanoid())
+            {
+                obj.animatehumanoidcollision(i); /* returns at once for non-humanoids */
+                continue;
+            }
+#endif
             /* Is this entity on the ground? (needed for jumping) */
             if (obj.entitycollidefloor(i))
             {

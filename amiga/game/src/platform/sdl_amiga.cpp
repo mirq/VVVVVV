@@ -1118,7 +1118,6 @@ bool vvv_lab_box(int x, int y, int w, int h, int r, int g, int b)
 /* Graphics::drawentity moving platforms/conveyors: n (4 or 8) copies of one 8x8 tile in a row,
  * drawn as one blit of a strip built in chip RAM instead of n tile calls. Returns false when it
  * cannot (the caller then draws the tiles one by one). */
-static UBYTE* s_runBuf; /* chip, 8 rows x up to 10 bytes, +2 for the shifted blit's extra word */
 /* ---- room name baked into the clean page (Graphics::render_roomname) ----
  * The bar and the outlined name are drawn into the clean page once per room; afterwards only
  * the name's colour register is updated (it glows). 0: draw normally, 1: nothing to draw,
@@ -1154,14 +1153,19 @@ void vvv_roomname_end(void)
 void vvv_set_flipmode(int on) { s_flip = on != 0; }
 void vvv_final_colour(int col) { hwFinalColour((UBYTE)col); }
 
+/* strip cache: conveyors and platforms reuse a few (tile, length) strips every frame */
+enum { RUN_SLOTS = 16, RUN_BYTES = 8 * 10 + 4 };
+static UBYTE* s_runBuf; /* chip, RUN_SLOTS x RUN_BYTES */
+static UWORD s_runKey[RUN_SLOTS]; /* (set << 15) | (tile << 4) | n, 0 = empty */
+static UBYTE s_runNext;
 bool vvv_tile_run(SDL_Texture* S, int t, int x, int y, int n)
 {
-    if (!S || !isScreen(s_target) || n <= 0 || n > 8 || t < 0) return false;
+    if (!S || !isScreen(s_target) || n <= 0 || n > 8 || t < 0 || t > 2047) return false;
     if (S->kind != K_TILES0 && S->kind != K_TILES1) return false;
     const unsigned char* tm = hwTileMask(S->kind == K_TILES0 ? 0 : 1);
     const UWORD count = be16(tm + 6);
     if (t >= count) return true; /* renderInts draws nothing for these either */
-    if (!s_runBuf) s_runBuf = (UBYTE*)hwAllocChip(8 * 10 + 4);
+    if (!s_runBuf) s_runBuf = (UBYTE*)hwAllocChip(RUN_SLOTS * RUN_BYTES);
     if (!s_runBuf) return false;
     ensureFrame(s_target);
     UBYTE pen;
@@ -1176,20 +1180,32 @@ bool vvv_tile_run(SDL_Texture* S, int t, int x, int y, int n)
     hash4(0x7E55 ^ S->id, ((ULONG)(UWORD)x << 16) | (UWORD)y, ((ULONG)(UWORD)t << 8) | (UWORD)n, pen);
     if (s_skip) return true;
     s_drawn++;
-    const unsigned char* rows = tm + 12 + t * 8;
     const UWORD rowBytes = (UWORD)(((n * 8 + 15) >> 4) << 1);
-    hwBlitIdle(); /* the previous run may still be read by the blitter */
-    for (int r = 0; r < 8; r++)
+    const UWORD key = (UWORD)(((S->kind == K_TILES1) << 15) | (t << 4) | n);
+    UBYTE slot = 0xFF;
+    for (UBYTE i = 0; i < RUN_SLOTS; i++) if (s_runKey[i] == key) { slot = i; break; }
+    if (slot == 0xFF)
     {
-        UBYTE* d = s_runBuf + r * rowBytes;
-        const UBYTE v = rows[r];
-        int k = 0;
-        for (; k < n; k++) d[k] = v;
-        for (; k < rowBytes; k++) d[k] = 0;
+        slot = s_runNext;
+        s_runNext = (UBYTE)((s_runNext + 1) & (RUN_SLOTS - 1));
+        hwBlitIdle(); /* the slot being replaced may still be read by a blit */
+        const unsigned char* rows = tm + 12 + t * 8;
+        UBYTE* buf = s_runBuf + slot * RUN_BYTES;
+        for (int r = 0; r < 8; r++)
+        {
+            UBYTE* d = buf + r * rowBytes;
+            const UBYTE v = rows[r];
+            int k = 0;
+            for (; k < n; k++) d[k] = v;
+            for (; k < rowBytes; k++) d[k] = 0;
+        }
+        s_runKey[slot] = key;
     }
-    if (!hwMaskBlit(s_runBuf, rowBytes, (UWORD)(n * 8), 8, x, y, pen, s_behind))
+    UBYTE* buf = s_runBuf + slot * RUN_BYTES;
+    if (!hwMaskBlit(buf, rowBytes, (UWORD)(n * 8), 8, x, y, pen, s_behind))
     {
         /* off the bitmap edge: per-tile masks clip themselves */
+        const unsigned char* rows = tm + 12 + t * 8;
         for (int k = 0; k < n; k++)
             hwMask(rows, 1, 0, 0, 8, 8, x + k * 8, y, 1, pen, s_behind);
     }

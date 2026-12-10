@@ -207,6 +207,13 @@ Speed round 3 (2026-12-10, measured on the emulated A500 with the overlay's own 
   text): masks 21 -> 13, render ~1,620 -> ~1,450 lines. Warp stripes are already free per
   frame (clean page + colour cycling); copper stripes would only free colours 12-15.
 
+- Floor/roof wall tests skipped for non-humanoid entities (onground/onroof and the visual
+  variants are only read for the player and crew; checked by grep and host replays 25/25):
+  profiler platforms 334k -> 258k, enemies 291k -> 214k (in budget), conveyor replay
+  685k -> 486k, tower 522k -> 357k cycles/tick. Platform/conveyor strips cached (16 slots):
+  platforms -> 251k, conveyors -> 456k. FS-UAE logic per tick: platforms ~650 -> ~527 lines,
+  enemies ~300 -> ~172.
+
 ### Phase 4 — Story and UI
 - [x] Scripts and cutscenes (intro), text boxes, outlined room names, quick/tele saves.
 - [x] Map screen: striped 'covered' fog as merged rectangles (one blit per plane each),
