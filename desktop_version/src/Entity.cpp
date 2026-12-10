@@ -1181,6 +1181,21 @@ void entityclass::removeallblocks(void)
 }
 
 #ifdef VVV_PORT
+/* exclusive bounds; an empty rectangle (never intersects in SDL_HasRectIntersection) gets
+ * x0 > every right edge and x1 < every left edge, so the test in checkblocks() always fails */
+static inline void set_collision_rect(entityclass::CollisionRect& c, const SDL_Rect& r)
+{
+    if (r.w <= 0 || r.h <= 0)
+    {
+        c.x0 = 32767; c.x1 = -32768; c.y0 = 32767; c.y1 = -32768;
+        return;
+    }
+    c.x0 = (short) r.x;
+    c.y0 = (short) r.y;
+    c.x1 = (short) (r.x + r.w);
+    c.y1 = (short) (r.y + r.h);
+}
+
 void entityclass::update_block_lists(void)
 {
     collision_blocks.clear();
@@ -1191,7 +1206,35 @@ void entityclass::update_block_lists(void)
         if (type == BLOCK || type == SAFE || type == DIRECTIONAL) collision_blocks.push_back((short) i);
         else if (type == DAMAGE) damage_blocks.push_back((short) i);
     }
+    collision_rects.clear();
+    collision_rect_of_block.resize(blocks.size());
+    for (size_t i = 0; i < blocks.size(); i++) collision_rect_of_block[i] = -1;
+    for (size_t n = 0; n < collision_blocks.size(); n++)
+    {
+        const blockclass& bl = blocks[collision_blocks[n]];
+        /* a directional trigger outside 0-3 never fires */
+        if (bl.type == DIRECTIONAL && (bl.trigger < 0 || bl.trigger > 3)) continue;
+        CollisionRect c;
+        set_collision_rect(c, bl.rect);
+        c.kind = (short) (bl.type == BLOCK ? 0 : bl.type == SAFE ? 1 : 2 + bl.trigger);
+        collision_rect_of_block[collision_blocks[n]] = (short) collision_rects.size();
+        collision_rects.push_back(c);
+    }
     block_lists_generation = block_generation;
+}
+
+/* blocks[i].rect changed (moving platforms: every tick): patch its packed copy in place. The
+ * list membership depends only on type/trigger, which never change. */
+void entityclass::block_rect_changed(const size_t i)
+{
+    if (block_lists_generation != block_generation) return; /* rebuilt before the next use */
+    if (i < collision_rect_of_block.size())
+    {
+        const int r = collision_rect_of_block[i];
+        if (r >= 0) set_collision_rect(collision_rects[r], blocks[i].rect);
+        return;
+    }
+    block_generation++;
 }
 #endif
 
@@ -1208,6 +1251,9 @@ void entityclass::disableblock( int t )
 
     blocks[t].rect.w = blocks[t].wp;
     blocks[t].rect.h = blocks[t].hp;
+#ifdef VVV_PORT
+    block_rect_changed(t);
+#endif
 }
 
 void entityclass::moveblockto(int x1, int y1, int x2, int y2, int w, int h)
@@ -1223,6 +1269,9 @@ void entityclass::moveblockto(int x1, int y1, int x2, int y2, int w, int h)
             blocks[i].hp = h;
 
             blocks[i].rectset(blocks[i].xp, blocks[i].yp, blocks[i].wp, blocks[i].hp);
+#ifdef VVV_PORT
+            block_rect_changed(i);
+#endif
             break;
         }
     }
@@ -4228,10 +4277,33 @@ bool entityclass::checkblocks(const SDL_Rect& temprect, const vfloat dx, const v
 {
 #ifdef VVV_PORT
     if (block_lists_generation != block_generation) update_block_lists();
-    /* same tests as below, over the blocks that can match (BLOCK, SAFE, DIRECTIONAL), in order */
-    for (size_t n = 0; n < collision_blocks.size(); n++)
+    /* Same result as the loop below (true if any block matches): packed rectangles, and the
+     * directional triggers that apply to this move as a bit mask. */
+    if (temprect.w <= 0 || temprect.h <= 0) return false;
     {
-        const size_t i = collision_blocks[n];
+        const int ax0 = temprect.x, ay0 = temprect.y;
+        const int ax1 = temprect.x + temprect.w, ay1 = temprect.y + temprect.h;
+        /* kind bit: 0 BLOCK always, 1 SAFE when dr == 1, 2+t DIRECTIONAL trigger t */
+        unsigned int live = 1u;
+        if (dr == 1) live |= 2u;
+        if (!skipdirblocks)
+        {
+            live |= dy > 0 ? 4u : 8u;
+            live |= dx > 0 ? 16u : 32u;
+        }
+        const CollisionRect* c = collision_rects.data();
+        const CollisionRect* const end = c + collision_rects.size();
+        for (; c != end; ++c)
+        {
+            if (ax1 > c->x0 && c->x1 > ax0 && ay1 > c->y0 && c->y1 > ay0 && ((live >> c->kind) & 1u))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+    for (size_t i = 0; i < blocks.size(); i++)
+    {
 #else
     for (size_t i = 0; i < blocks.size(); i++)
     {

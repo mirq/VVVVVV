@@ -175,7 +175,14 @@ public:
      * block_generation moves; rectangles are still read from blocks[] live. */
     unsigned int block_generation = 1, block_lists_generation = 0;
     std::vector<short> collision_blocks, damage_blocks;
+    /* checkblocks(): the non-empty BLOCK/SAFE/DIRECTIONAL rectangles as x0,y0,x1,y1 (exclusive)
+     * plus a kind (0 BLOCK, 1 SAFE, 2 + trigger DIRECTIONAL), rebuilt with the lists; the
+     * generation also moves when a rectangle changes (disableblock, moveblockto) */
+    struct CollisionRect { short x0, y0, x1, y1; short kind; };
+    std::vector<CollisionRect> collision_rects;
+    std::vector<short> collision_rect_of_block; /* blocks[i] -> collision_rects index or -1 */
     void update_block_lists(void);
+    void block_rect_changed(size_t i);
 #endif
     bool flags[100];
     bool collect[100];

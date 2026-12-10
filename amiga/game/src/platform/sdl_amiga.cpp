@@ -733,6 +733,9 @@ bool vvv_grid_tile_col(SDL_Texture* S, int t, int x, int y, int w, int h,
     return result;
 }
 
+/* x / 255 for 0 <= x <= 65534, exact, without a library divide */
+static inline __attribute__((always_inline)) UBYTE div255(ULONG x) { return (UBYTE)((x + 1 + (x >> 8)) >> 8); }
+
 static bool renderInts(SDL_Texture* S, const int sx, const int sy, const int sw, const int sh,
     const int dx, const int dy, const int dw, const int dh)
 {
@@ -787,7 +790,10 @@ static bool renderInts(SDL_Texture* S, const int sx, const int sy, const int sw,
         else
         {
             UWORD rgb = be16(tm + 12 + count * 8 + tile * 2);
-            hpen = hwPen(((rgb >> 8) & 15) * 17 * S->cr / 255, ((rgb >> 4) & 15) * 17 * S->cg / 255, (rgb & 15) * 17 * S->cb / 255);
+            /* channel level (0-15) * 17 * mod / 255 without __divsi3: div255() is exact here */
+            hpen = hwPen(div255(mulu16((UWORD)(((rgb >> 8) & 15) * 17), S->cr)),
+                div255(mulu16((UWORD)(((rgb >> 4) & 15) * 17), S->cg)),
+                div255(mulu16((UWORD)((rgb & 15) * 17), S->cb)));
         }
         break;
     }
@@ -869,6 +875,14 @@ static bool renderInts(SDL_Texture* S, const int sx, const int sy, const int sw,
             UWORD rowBytes = ((iw + 15) & ~15) >> 3;
             UWORD fw = frames > 1 ? iw : iw;
             int frame = frames > 1 ? (sx / fw) + (sy / ih) * (S->w / fw) : 0;
+            if (frames <= 1 && scale == 1 && sx == 0 && sy == 0 && sw == iw && sh == ih)
+            {
+                /* single-frame image drawn whole: no divides */
+                pen = hpen;
+                if (!hwMaskBlit(im + 14, rowBytes, iw, ih, dx, dy, pen, s_behind))
+                    hwMask(im + 14, rowBytes, 0, 0, sw, sh, dx, dy, 1, pen, s_behind);
+                break;
+            }
             const unsigned char* fr = im + 14 + (unsigned long)frame * rowBytes * ih;
             /* banners have one baked colour; the others are tinted through the colour mod */
             pen = hpen;
