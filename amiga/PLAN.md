@@ -159,7 +159,10 @@ Changes so far (all host replays still identical tick by tick, 25/25):
   ~2,800 -> ~1,160.
 
 ### Phase 4 — Story and UI
-- [ ] Scripts and cutscenes, text boxes, room names, map/teleporter screens, saves.
+- [x] Scripts and cutscenes (intro), text boxes, outlined room names, quick/tele saves.
+- [~] Map screen renders frame/tabs but unexplored cells are plain black (no 'covered'
+      pattern) and one map frame costs ~41,000 raster lines: needs static-frame caching.
+- [ ] Teleporter screen check.
 
 ### Phase 5 — Special zones
 - [ ] Tower scrolling, warp zone, lab, final level, Gravitron, intermissions.
@@ -174,7 +177,10 @@ plays effects only. Hand-made MODs can replace streaming later.
 - [~] Paula driver `amiga/game/src/audio/paula.c`: streaming music (ch 0/3, 2 x 8 KB chip
       double buffer, 2 KB disk read per frame) + one-shot effects (ch 1/2). Compiles clean
       for 68000; not yet run in the emulator.
-- [ ] Hook the game's Music.cpp interface (play/fadeout/playef) onto it.
+- [x] Game's Music interface hooked onto Paula: music streams in game (overlay `MUS1` in
+      'Welcome Aboard'), effects via paulaSfxPlay. Fixed: resume() after pause restarts the
+      stream; the music volume option now sets Paula volume.
+- [ ] Fades are instant (music fade-in/out not emulated).
 
 ### Phase 7 — Menus, modes, release
 - [ ] Title/options/time trials/credits, memory audit, 512K-chip pass.
@@ -211,6 +217,7 @@ plays effects only. Hand-made MODs can replace streaming later.
 | 2026-12-10 | Room draw 2549 -> 1449 lines | lead | FS-UAE A500 status line `DRAW 1449 L`, picture identical |
 | 2026-12-10 | Phase 3 full-game link started; agent moved from venice (out of credits) to anthropic/claude-sonnet-5, same session | amiga-mid-dev | partial platform layer in tree (amiga/game/src/platform) |
 | 2026-12-10 | Phase 3: full game boots on the A500 (agent's platform layer finished by lead after the agent's providers failed); overlay timing; KPrintF serial logging removed from release paths | amiga-mid-dev (venice, then failed on anthropic and default provider), lead | FS-UAE screenshots `game-*.png`; timings table above |
+| 2026-12-10 | Audio verified (stream running in game), resume/volume fixes, -O2 for hot logic files (+5-8%, exe 639 KB) | lead | overlay MUS1; profiler platforms 580M->534M cycles |
 | 2026-12-10 | Gameplay verified in FS-UAE; stack switch; save write fix; debugstart.txt test hook | lead | screenshots game-welcome-aboard/walk/flip; overlay GS0 113,105 |
 | 2026-12-10 | Optimisation round 1 + m68kprof profiler | lead | profiler table above; host replays 25/25 identical; FS-UAE overlay numbers |
 | 2026-12-10 | Release script + install README | lead | `dist.sh` produced VVVVVV.lha (207 KB, 52 files) |

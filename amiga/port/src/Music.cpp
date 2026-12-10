@@ -38,7 +38,9 @@ musicclass::musicclass(void)
 
 void musicclass::init(void) { num_pppppp_tracks = 16; }
 void musicclass::destroy(void) {}
-void musicclass::set_music_volume(int) {}
+extern "C" void vvv_music_volume(int volume);
+/* 0..USER_VOLUME_MAX in the original; the platform maps it to Paula's 0..64 */
+void musicclass::set_music_volume(int volume) { vvv_music_volume(volume); }
 void musicclass::set_sound_volume(int) {}
 
 bool musicclass::play(int t)
@@ -61,6 +63,8 @@ const char* musicclass::getid(int) { return ""; }
 void musicclass::resume(void)
 {
     if (currentsong == -1) { currentsong = haltedsong; haltedsong = -1; }
+    /* pause() stopped the stream: start it again (from the top: the stream has no resume point) */
+    if (s_paused && currentsong != -1) vvv_music_play(currentsong);
     s_paused = false;
 }
 void musicclass::resumefade(const int) { resume(); }

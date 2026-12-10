@@ -188,6 +188,7 @@ const short *vvv_roompack_get(int id) {
 }
 void vvv_roompack_load(int id, short *dst, unsigned long n) { roompack_load(id, dst, n); }
 void vvv_music_play(int song) { (void)song; }
+void vvv_music_volume(int volume) { (void)volume; }
 void vvv_music_stop(void) {}
 void vvv_sfx_play(int sfx) { (void)sfx; }
 void vvv_perf_mark(int what) {

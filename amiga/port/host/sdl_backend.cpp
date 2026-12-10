@@ -374,6 +374,7 @@ void vvv_perf_mark(int) {}
 
 /* hooks used by the replaced Music file */
 void vvv_music_play(int) {}
+void vvv_music_volume(int) {}
 void vvv_music_stop(void) {}
 void vvv_sfx_play(int) {}
 

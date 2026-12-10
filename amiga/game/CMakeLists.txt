@@ -149,6 +149,13 @@ set(VVV_CXX_FLAGS -std=c++17 -nostdinc++ -ffreestanding -fno-exceptions -fno-rtt
 target_compile_options(vvvvvv.elf PRIVATE
   $<$<COMPILE_LANGUAGE:CXX>:${VVV_CXX_FLAGS}>
   $<$<COMPILE_LANGUAGE:C>:-Os>)
+# Hot game-logic files: speed over size (option to compare in the profiler)
+option(VVV_HOT_O2 "Compile Entity/Map/Logic/Ent at -O2 instead of -Os" ON)
+if(VVV_HOT_O2)
+  foreach(f Entity Map Logic Ent)
+    set_property(SOURCE "${VIEW_DIR}/${f}.cpp" APPEND PROPERTY COMPILE_OPTIONS "-O2")
+  endforeach()
+endif()
 # Level classes call roompack_get/load through the platform wrappers (room id -> graphics record).
 foreach(f ${LEVEL_CPP})
   set_source_files_properties("${VIEW_DIR}/${f}.cpp" PROPERTIES COMPILE_OPTIONS

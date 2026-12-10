@@ -61,6 +61,12 @@ void vvv_music_stop(void) {
 		paulaMusicStop();
 	}
 }
+void vvv_music_volume(int volume) {
+	/* game volume 0..256 -> Paula 0..64 */
+	if(s_audio) {
+		paulaMusicSetVolume((UBYTE)(volume < 0 ? 0 : volume > 256 ? 64 : volume >> 2));
+	}
+}
 void vvv_sfx_play(int sfx) {
 	if(s_audio) {
 		paulaSfxPlay((UBYTE)sfx, 64);
@@ -138,8 +144,9 @@ static void drawOverlay(void) {
 	{
 		extern UWORD g_hwFull, g_hwRects, g_hwBaseSwitch, g_hwBegins, g_hwWaitLines;
 		extern int vvv_port_debug_state(int what);
-		snprintf(line, sizeof(line), "W%u R%u GS%d %d,%d D%d", g_hwWaitLines, g_hwRects,
-			vvv_port_debug_state(0), vvv_port_debug_state(1), vvv_port_debug_state(2), vvv_port_debug_state(3));
+		snprintf(line, sizeof(line), "W%u R%u GS%d %d,%d MUS%d", g_hwWaitLines, g_hwRects,
+			vvv_port_debug_state(0), vvv_port_debug_state(1), vvv_port_debug_state(2),
+			s_audio ? (int)paulaMusicIsPlaying() : -1);
 		g_hwFull = g_hwRects = g_hwBaseSwitch = g_hwBegins = 0;
 	}
 	overlayLine(220, line);
