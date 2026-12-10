@@ -237,11 +237,11 @@ Speed round 3 (2026-12-10, measured on the emulated A500 with the overlay's own 
       0x00-0x7F, 0xA0-0x17F) instead of data.zip's ASCII-only graphics/font.png: 'Pålsson'
       and other accented names were blank.
 - [ ] Final level colour cycling, intermission 2: not yet played through.
-- [~] Flip mode: the display is flipped by the copper (pages shown bottom-up with a negative
+- [x] Flip mode: the display is flipped by the copper (pages shown bottom-up with a negative
       modulo, no drawing cost); text and text-box portraits are drawn mirrored, print_wrap
-      stacks lines upwards as the original. Room, text, map screen and intermission text
-      boxes look right; debugstart.txt "flip" enables it. Open: the player appears on the
-      opposite side of the room from where the host build puts it (to investigate).
+      stacks lines upwards as the original. Room, player, text, map screen and intermission
+      text boxes checked; debugstart.txt "flip" enables it. (The earlier 'mirrored player'
+      was a run where the player had moved; the overlay now shows P x,y and F flip state.)
 
 ### Phase 6 — Audio
 Decision (2026-12-10): ProTracker arrangements cannot be generated automatically, and

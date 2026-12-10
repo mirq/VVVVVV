@@ -604,6 +604,9 @@ extern "C" int vvv_port_debug_state(int what)
     case 7: return (int) graphics.fademode;
     case 8: return game.press_map;
     case 9: return key.isDown(13);
+    case 10: { const int i = obj.getplayer(); return i >= 0 ? obj.entities[i].xp : -1; }
+    case 11: { const int i = obj.getplayer(); return i >= 0 ? obj.entities[i].yp : -1; }
+    case 12: return graphics.flipmode;
     default: return 0;
     }
 }

@@ -158,8 +158,9 @@ static void drawOverlay(void) {
 		extern int vvv_port_debug_state(int what);
 		/* S logic-only ticks, K ticks, V PAL frames (game speed = 2K/V), O overlay lines (its own
 		 * cost, excluded from L/R/T), W wait for the flip, GS game state */
-		snprintf(line, sizeof(line), "S%lu K%u V%u O%lu W%u GS%d", s_skippedTotal, s_ticks,
-			g_sTimerManager.uwFrameCounter, s_overlaySum, g_hwWaitLines, vvv_port_debug_state(0));
+		snprintf(line, sizeof(line), "S%lu K%u V%u GS%d P%d,%d F%d", s_skippedTotal, s_ticks,
+			g_sTimerManager.uwFrameCounter, vvv_port_debug_state(0), vvv_port_debug_state(10),
+			vvv_port_debug_state(11), vvv_port_debug_state(12));
 		g_hwFull = g_hwRects = g_hwBaseSwitch = g_hwBegins = 0;
 	}
 	overlayLine(220, line);
