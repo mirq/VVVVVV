@@ -101,7 +101,9 @@ minutes of music cannot sit in RAM, so music is **streamed from hard disk** as 8
 right); sound effects use channels 1 and 2. This needs the OS alive for file reads, so the
 port keeps the OS running (amiga-pool policy) instead of `systemUnuse()`. A floppy build
 plays effects only. Hand-made MODs can replace streaming later.
-- [ ] Paula driver: streaming music (ch 0/3) + one-shot effects (ch 1/2).
+- [~] Paula driver `amiga/game/src/audio/paula.c`: streaming music (ch 0/3, 2 x 8 KB chip
+      double buffer, 2 KB disk read per frame) + one-shot effects (ch 1/2). Compiles clean
+      for 68000; not yet run in the emulator.
 - [ ] Hook the game's Music.cpp interface (play/fadeout/playef) onto it.
 
 ### Phase 7 — Menus, modes, release
@@ -127,4 +129,5 @@ plays effects only. Hand-made MODs can replace streaming later.
 | 2026-12-10 | Bartman g++ freestanding compile test; found no libgcc (soft float missing) | lead | `__mulsf3` undefined in test object |
 | 2026-12-10 | `extract_rooms.py`, `roompack.c`, verification harness | lead | `PASS: 746014 dump lines identical`, all 426 entries requested |
 | 2026-12-10 | `make_music.py` music converter; music streaming decision | lead | 16 `.v6m` files, 19,900,672 bytes, header `V6MU 0001 1f40` (v1, 8000 Hz) |
+| 2026-12-10 | Paula audio driver (compile-only) | lead | Bartman -Wall -Wextra clean; .text 0x8ae bytes |
 | 2026-12-10 | `make_sfx.py` sound effect converter | lead | manifest: 28 files, 162,454 bytes; `00.sfx` header = v2, 517 words, 11025 Hz, raw, first word 0 |

@@ -1,0 +1,16 @@
+#ifndef COMPAT_UTILITY
+#define COMPAT_UTILITY
+namespace std {
+template<class T> struct remove_reference { typedef T type; };
+template<class T> struct remove_reference<T&> { typedef T type; };
+template<class T> struct remove_reference<T&&> { typedef T type; };
+template<class T> inline typename remove_reference<T>::type&& move(T&& t) noexcept { return static_cast<typename remove_reference<T>::type&&>(t); }
+template<class T> inline void swap(T& a, T& b) { T t = move(a); a = move(b); b = move(t); }
+template<class A, class B> struct pair {
+    A first; B second;
+    pair() : first(), second() {}
+    pair(const A& a, const B& b) : first(a), second(b) {}
+};
+template<class A, class B> inline pair<A,B> make_pair(const A& a, const B& b) { return pair<A,B>(a, b); }
+}
+#endif

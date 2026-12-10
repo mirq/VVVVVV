@@ -1,0 +1,90 @@
+/* Minimal std::string (heap, NUL terminated). Only what VVVVVV uses. */
+#ifndef COMPAT_STRING
+#define COMPAT_STRING
+#include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
+#include <utility>
+namespace std {
+class string {
+    char* d_; size_t n_, cap_;
+    static char* empty_() { static char e[1] = {0}; return e; }
+    void reserve_(size_t want) {
+        if (want <= cap_) return;
+        size_t nc = cap_ ? cap_ * 2 : 16; if (nc < want) nc = want;
+        char* nd = (char*)malloc(nc + 1);
+        memcpy(nd, d_, n_ + 1);
+        if (cap_) free(d_);
+        d_ = nd; cap_ = nc;
+    }
+public:
+    typedef char* iterator; typedef const char* const_iterator; typedef char value_type;
+    static const size_t npos = (size_t)-1;
+    string() : d_(empty_()), n_(0), cap_(0) {}
+    string(const char* s) : d_(empty_()), n_(0), cap_(0) { assign(s, s ? strlen(s) : 0); }
+    string(const char* s, size_t n) : d_(empty_()), n_(0), cap_(0) { assign(s, n); }
+    string(size_t n, char c) : d_(empty_()), n_(0), cap_(0) { resize(n, c); }
+    string(const string& o) : d_(empty_()), n_(0), cap_(0) { assign(o.d_, o.n_); }
+    string(const string& o, size_t pos, size_t n = npos) : d_(empty_()), n_(0), cap_(0) { if (pos > o.n_) pos = o.n_; if (n > o.n_ - pos) n = o.n_ - pos; assign(o.d_ + pos, n); }
+    string(const char* a, const char* b) : d_(empty_()), n_(0), cap_(0) { assign(a, b - a); }
+    string(string&& o) noexcept : d_(o.d_), n_(o.n_), cap_(o.cap_) { o.d_ = empty_(); o.n_ = o.cap_ = 0; }
+    ~string() { if (cap_) free(d_); }
+    string& assign(const char* s, size_t n) { if (s >= d_ && s <= d_ + n_ && cap_) { memmove(d_, s, n); } else { reserve_(n); memcpy(d_, s, n); } n_ = n; d_[n] = 0; return *this; }
+    string& operator=(const string& o) { if (this != &o) assign(o.d_, o.n_); return *this; }
+    string& operator=(const char* s) { assign(s, strlen(s)); return *this; }
+    string& operator=(string&& o) noexcept { if (this != &o) { if (cap_) free(d_); d_ = o.d_; n_ = o.n_; cap_ = o.cap_; o.d_ = empty_(); o.n_ = o.cap_ = 0; } return *this; }
+    const char* c_str() const { return d_; }
+    const char* data() const { return d_; }
+    size_t size() const { return n_; }
+    size_t length() const { return n_; }
+    bool empty() const { return n_ == 0; }
+    void clear() { n_ = 0; d_[0] = 0; }
+    void reserve(size_t n) { reserve_(n); }
+    char& operator[](size_t i) { return d_[i]; }
+    const char& operator[](size_t i) const { return d_[i]; }
+    char& at(size_t i) { return d_[i]; } const char& at(size_t i) const { return d_[i]; }
+    char& back() { return d_[n_ - 1]; } char& front() { return d_[0]; }
+    iterator begin() { return d_; } iterator end() { return d_ + n_; }
+    const_iterator begin() const { return d_; } const_iterator end() const { return d_ + n_; }
+    void resize(size_t n, char c = 0) { if (n > n_) { reserve_(n); memset(d_ + n_, c, n - n_); } n_ = n; d_[n] = 0; }
+    string& append(const char* s, size_t n) { size_t on = n_; if (s >= d_ && s <= d_ + n_) { string t(s, n); return append(t.d_, n); } reserve_(on + n); memcpy(d_ + on, s, n); n_ = on + n; d_[n_] = 0; return *this; }
+    string& append(const char* s) { return append(s, strlen(s)); }
+    string& append(const string& s) { return append(s.d_, s.n_); }
+    string& append(size_t n, char c) { reserve_(n_ + n); memset(d_ + n_, c, n); n_ += n; d_[n_] = 0; return *this; }
+    string& operator+=(const string& s) { return append(s.d_, s.n_); }
+    string& operator+=(const char* s) { return append(s, strlen(s)); }
+    string& operator+=(char c) { return append(&c, 1); }
+    void push_back(char c) { append(&c, 1); }
+    void pop_back() { d_[--n_] = 0; }
+    string substr(size_t pos = 0, size_t n = npos) const { return string(*this, pos, n); }
+    size_t find(char c, size_t pos = 0) const { for (size_t i = pos; i < n_; i++) if (d_[i] == c) return i; return npos; }
+    size_t find(const char* s, size_t pos = 0) const { if (pos > n_) return npos; const char* p = strstr(d_ + pos, s); return p ? (size_t)(p - d_) : npos; }
+    size_t find(const string& s, size_t pos = 0) const { return find(s.d_, pos); }
+    size_t rfind(char c, size_t pos = npos) const { size_t i = (pos >= n_) ? n_ : pos + 1; while (i > 0) { i--; if (d_[i] == c) return i; } return npos; }
+    size_t find_first_of(const char* set, size_t pos = 0) const { for (size_t i = pos; i < n_; i++) if (strchr(set, d_[i])) return i; return npos; }
+    size_t find_last_of(const char* set, size_t pos = npos) const { size_t i = (pos >= n_) ? n_ : pos + 1; while (i > 0) { i--; if (strchr(set, d_[i])) return i; } return npos; }
+    string& erase(size_t pos = 0, size_t n = npos) { if (pos > n_) pos = n_; if (n > n_ - pos) n = n_ - pos; memmove(d_ + pos, d_ + pos + n, n_ - pos - n + 1); n_ -= n; return *this; }
+    iterator erase(iterator p) { erase((size_t)(p - d_), 1); return p; }
+    string& insert(size_t pos, const string& s) { string t(s); reserve_(n_ + t.n_); memmove(d_ + pos + t.n_, d_ + pos, n_ - pos + 1); memcpy(d_ + pos, t.d_, t.n_); n_ += t.n_; return *this; }
+    string& insert(size_t pos, const char* s) { return insert(pos, string(s)); }
+    string& insert(size_t pos, size_t n, char c) { return insert(pos, string(n, c)); }
+    string& replace(size_t pos, size_t n, const char* s) { if (n > n_ - pos) n = n_ - pos; string t(*this, pos + n); erase(pos); append(s); append(t); return *this; }
+    int compare(const string& o) const { return strcmp(d_, o.d_); }
+    int compare(const char* o) const { return strcmp(d_, o); }
+    void swap(string& o) { string t(std::move(o)); o = std::move(*this); *this = std::move(t); }
+};
+inline string operator+(const string& a, const string& b) { string r(a); r += b; return r; }
+inline string operator+(const string& a, const char* b) { string r(a); r += b; return r; }
+inline string operator+(const char* a, const string& b) { string r(a); r += b; return r; }
+inline string operator+(const string& a, char b) { string r(a); r += b; return r; }
+inline string operator+(char a, const string& b) { string r(1, a); r += b; return r; }
+inline bool operator==(const string& a, const string& b) { return a.size() == b.size() && memcmp(a.c_str(), b.c_str(), a.size()) == 0; }
+inline bool operator==(const string& a, const char* b) { return strcmp(a.c_str(), b) == 0; }
+inline bool operator==(const char* a, const string& b) { return strcmp(a, b.c_str()) == 0; }
+inline bool operator!=(const string& a, const string& b) { return !(a == b); }
+inline bool operator!=(const string& a, const char* b) { return !(a == b); }
+inline bool operator!=(const char* a, const string& b) { return !(a == b); }
+inline bool operator<(const string& a, const string& b) { return strcmp(a.c_str(), b.c_str()) < 0; }
+inline bool operator>(const string& a, const string& b) { return strcmp(a.c_str(), b.c_str()) > 0; }
+}
+#endif

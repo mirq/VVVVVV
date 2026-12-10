@@ -1,0 +1,14 @@
+#ifndef COMPAT_NEW
+#define COMPAT_NEW
+#include <stddef.h>
+inline void* operator new(size_t, void* p) noexcept { return p; }
+inline void* operator new[](size_t, void* p) noexcept { return p; }
+inline void operator delete(void*, void*) noexcept {}
+inline void operator delete[](void*, void*) noexcept {}
+void* operator new(size_t n);
+void* operator new[](size_t n);
+void operator delete(void* p) noexcept;
+void operator delete[](void* p) noexcept;
+void operator delete(void* p, size_t) noexcept;
+void operator delete[](void* p, size_t) noexcept;
+#endif

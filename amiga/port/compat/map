@@ -1,0 +1,27 @@
+/* Minimal std::map: sorted vector of pairs. Fine for the few small maps VVVVVV has. */
+#ifndef COMPAT_MAP
+#define COMPAT_MAP
+#include <vector>
+#include <utility>
+namespace std {
+template<class K, class V> class map {
+    typedef pair<K, V> P;
+    vector<P> v_;
+    size_t lb(const K& k) const { size_t lo = 0, hi = v_.size(); while (lo < hi) { size_t m = (lo + hi) / 2; if (v_[m].first < k) lo = m + 1; else hi = m; } return lo; }
+public:
+    typedef P value_type; typedef P* iterator; typedef const P* const_iterator;
+    size_t size() const { return v_.size(); }
+    bool empty() const { return v_.empty(); }
+    void clear() { v_.clear(); }
+    iterator begin() { return v_.begin(); } iterator end() { return v_.end(); }
+    const_iterator begin() const { return v_.begin(); } const_iterator end() const { return v_.end(); }
+    iterator find(const K& k) { size_t i = lb(k); return (i < v_.size() && !(k < v_[i].first)) ? &v_[i] : end(); }
+    const_iterator find(const K& k) const { size_t i = lb(k); return (i < v_.size() && !(k < v_[i].first)) ? &v_[i] : end(); }
+    size_t count(const K& k) const { return find(k) != end() ? 1 : 0; }
+    V& operator[](const K& k) { size_t i = lb(k); if (i >= v_.size() || k < v_[i].first) { v_.insert(v_.begin() + i, P(k, V())); } return v_[i].second; }
+    V& at(const K& k) { return find(k)->second; }
+    pair<iterator, bool> insert(const P& p) { size_t i = lb(p.first); if (i < v_.size() && !(p.first < v_[i].first)) return pair<iterator, bool>(&v_[i], false); v_.insert(v_.begin() + i, p); return pair<iterator, bool>(&v_[i], true); }
+    size_t erase(const K& k) { iterator it = find(k); if (it == end()) return 0; v_.erase(it); return 1; }
+};
+}
+#endif

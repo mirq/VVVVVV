@@ -36,7 +36,7 @@ public:
     static constexpr vfloat raw(int32_t r) { vfloat x; x.v = r; return x; }
 
     /* truncates toward zero, like (int)float */
-    constexpr operator int() const { return v < 0 ? -((-v) >> 16) : (v >> 16); }
+    constexpr explicit operator int() const { return v < 0 ? -((-v) >> 16) : (v >> 16); }
     constexpr explicit operator bool() const { return v != 0; }
     constexpr explicit operator unsigned int() const { return (unsigned int)(int)(*this); }
     constexpr explicit operator long() const { return (int)(*this); }
