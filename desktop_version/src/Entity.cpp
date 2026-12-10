@@ -1206,6 +1206,14 @@ void entityclass::update_block_lists(void)
         if (type == BLOCK || type == SAFE || type == DIRECTIONAL) collision_blocks.push_back((short) i);
         else if (type == DAMAGE) damage_blocks.push_back((short) i);
     }
+    block_xy.resize(blocks.size());
+    block_xy_ok = true;
+    for (size_t i = 0; i < blocks.size(); i++)
+    {
+        const int bx = blocks[i].xp, by = blocks[i].yp;
+        if (bx != (short) bx || by != (short) by) block_xy_ok = false;
+        block_xy[i] = ((uint32_t) (uint16_t) bx << 16) | (uint16_t) by;
+    }
     collision_rects.clear();
     collision_rect_of_block.resize(blocks.size());
     for (size_t i = 0; i < blocks.size(); i++) collision_rect_of_block[i] = -1;
@@ -1258,6 +1266,32 @@ void entityclass::disableblock( int t )
 
 void entityclass::moveblockto(int x1, int y1, int x2, int y2, int w, int h)
 {
+#ifdef VVV_PORT
+    if (block_lists_generation != block_generation) update_block_lists();
+    if (block_xy_ok && x1 == (short) x1 && y1 == (short) y1)
+    {
+        /* same as the loop below: the first block at x1,y1 */
+        const uint32_t key = ((uint32_t) (uint16_t) x1 << 16) | (uint16_t) y1;
+        const uint32_t* xy = block_xy.data();
+        const size_t nb = blocks.size();
+        for (size_t i = 0; i < nb; i++)
+        {
+            if (xy[i] != key) continue;
+            blocks[i].xp = x2;
+            blocks[i].yp = y2;
+            blocks[i].wp = w;
+            blocks[i].hp = h;
+            blocks[i].rectset(blocks[i].xp, blocks[i].yp, blocks[i].wp, blocks[i].hp);
+            if (x2 == (short) x2 && y2 == (short) y2)
+                block_xy[i] = ((uint32_t) (uint16_t) x2 << 16) | (uint16_t) y2;
+            else
+                block_xy_ok = false;
+            block_rect_changed(i);
+            return;
+        }
+        return;
+    }
+#endif
     for (size_t i = 0; i < blocks.size(); i++)
     {
         if (blocks[i].xp == x1 && blocks[i].yp == y1)
@@ -1279,6 +1313,22 @@ void entityclass::moveblockto(int x1, int y1, int x2, int y2, int w, int h)
 
 void entityclass::disableblockat(int x, int y)
 {
+#ifdef VVV_PORT
+    if (block_lists_generation != block_generation) update_block_lists();
+    if (block_xy_ok && x == (short) x && y == (short) y)
+    {
+        /* same as the loop below: every block at x,y (positions do not change here) */
+        const uint32_t key = ((uint32_t) (uint16_t) x << 16) | (uint16_t) y;
+        /* local copies: disableblock() changes neither the array nor the block count */
+        const uint32_t* const xy = block_xy.data();
+        const size_t nb = blocks.size();
+        for (size_t i = 0; i < nb; i++)
+        {
+            if (xy[i] == key) disableblock(i);
+        }
+        return;
+    }
+#endif
     for (size_t i = 0; i < blocks.size(); i++)
     {
         if (blocks[i].xp == x && blocks[i].yp == y)

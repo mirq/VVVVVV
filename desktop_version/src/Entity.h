@@ -181,6 +181,10 @@ public:
     struct CollisionRect { short x0, y0, x1, y1; short kind; };
     std::vector<CollisionRect> collision_rects;
     std::vector<short> collision_rect_of_block; /* blocks[i] -> collision_rects index or -1 */
+    /* blocks[i].xp/yp packed as (x << 16) | (y & 0xFFFF) for disableblockat/moveblockto;
+     * block_xy_ok is false if a coordinate does not fit 16 bits (then the plain loops run) */
+    std::vector<uint32_t> block_xy;
+    bool block_xy_ok;
     void update_block_lists(void);
     void block_rect_changed(size_t i);
 #endif
