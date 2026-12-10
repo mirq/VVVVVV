@@ -73,7 +73,8 @@ because the same code also runs on little-endian Linux.
       1bpp masks; font to 1bpp glyphs; teleporter, minimap, endings.
 - [x] Sound effects to ptplayer .sfx v2 (`amiga/tools/audio/make_sfx.py`): 28 effects,
       11025 Hz (8000 Hz for 4 long jingles), 162,454 bytes chip total.
-- [ ] Music: decide format (see Phase 6).
+- [x] Music converter (`amiga/tools/audio/make_music.py`): 16 tracks to streamable 8-bit
+      mono `.v6m` at 8 kHz, 19.9 MB total (hard-disk build only).
 
 ### Phase 2 — Compat layer and host build
 - [ ] SDL3 shim headers, mini STL, `vfloat`.
@@ -94,8 +95,14 @@ because the same code also runs on little-endian Linux.
 - [ ] Tower scrolling, warp zone, lab, final level, Gravitron, intermissions.
 
 ### Phase 6 — Audio
-- [ ] Sound effects via ptplayer; music (format decision pending: MOD arrangements vs
-      low-rate sample loops).
+Decision (2026-12-10): ProTracker arrangements cannot be generated automatically, and
+minutes of music cannot sit in RAM, so music is **streamed from hard disk** as 8-bit mono
+8 kHz (8 KB/s), double-buffered in chip RAM, played on Paula channels 0 and 3 (left and
+right); sound effects use channels 1 and 2. This needs the OS alive for file reads, so the
+port keeps the OS running (amiga-pool policy) instead of `systemUnuse()`. A floppy build
+plays effects only. Hand-made MODs can replace streaming later.
+- [ ] Paula driver: streaming music (ch 0/3) + one-shot effects (ch 1/2).
+- [ ] Hook the game's Music.cpp interface (play/fadeout/playef) onto it.
 
 ### Phase 7 — Menus, modes, release
 - [ ] Title/options/time trials/credits, memory audit, 512K-chip pass, LHA + ADF packaging.
@@ -119,4 +126,5 @@ because the same code also runs on little-endian Linux.
 | 2026-12-10 | Make and Play `data.zip` fetched to `~/vvvvvv-data` (not in git) | lead | 21 PNGs, 29 WAVs, `vvvvvvmusic.vvv` |
 | 2026-12-10 | Bartman g++ freestanding compile test; found no libgcc (soft float missing) | lead | `__mulsf3` undefined in test object |
 | 2026-12-10 | `extract_rooms.py`, `roompack.c`, verification harness | lead | `PASS: 746014 dump lines identical`, all 426 entries requested |
+| 2026-12-10 | `make_music.py` music converter; music streaming decision | lead | 16 `.v6m` files, 19,900,672 bytes, header `V6MU 0001 1f40` (v1, 8000 Hz) |
 | 2026-12-10 | `make_sfx.py` sound effect converter | lead | manifest: 28 files, 162,454 bytes; `00.sfx` header = v2, 517 words, 11025 Hz, raw, first word 0 |
