@@ -1,0 +1,28 @@
+# Template expanded by emu.sh. No copyrighted ROM or Workbench files in git.
+[fs-uae]
+kickstart_file = @KICK@
+amiga_model = A500
+cpu = 68000
+chipset = OCS
+chip_memory = 1024
+slow_memory = 1024
+fast_memory = 0
+ntsc_mode = 0
+floppy_drive_volume = 0
+hard_drive_0 = @BOOT@
+hard_drive_0_label = System
+hard_drive_1 = @DEV@
+hard_drive_1_label = Dev
+window_width = 1152
+window_height = 864
+fullscreen = 0
+system_titlebar = 1
+window_x = 0
+window_y = 0
+mouse_integration = 1
+automatic_input_grab = 0
+initial_input_grab = 0
+cursor_integration = 1
+zoom = full
+keep_aspect = 0
+joystick_port_1 = keyboard

@@ -494,6 +494,9 @@ backgrounds and one-way recolouring are not included. Finalclass room arrays
 are measured before Map::changefinalcol/finalat runtime index shifts; these
 must be incorporated when the gameplay renderer is connected.
 Spacestation2 rn(50,50) = game (112,114), Outer Hull (entry 0).
-New-game save default is game (104,110) in Otherlevel, not Spacestation2
-(Game.cpp::initteleportermode/resetgame and start scripts differ by mode).
+Game::start() sets game save default (104,110), Otherlevel entry 134,
+not Spacestation2. Other start modes/scripts may use different positions.
+GraphicsResources::LoadSprites whitens raw sprite RGB with TEX_WHITE
+before tinting. Alpha masks are valid despite the raw non-white colours;
+33 partially opaque normal-sheet pixels become opaque in the 1bpp output.
 Names are the first source literal; conditional/scripted names are not evaluated.
