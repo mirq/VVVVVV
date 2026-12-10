@@ -35,6 +35,53 @@ def rgb12(value):
     return ((value >> 8) * 17, ((value >> 4) & 15) * 17, (value & 15) * 17)
 
 
+def reduce_palette(counts, max_colours=15):
+    """Deterministic reduction of an over-budget OCS palette.
+
+    Used ONLY when a room (Lab entries 337/338) or an image (minimap.png)
+    needs more than `max_colours` nonblack colours. `counts` maps OCS colours
+    to opaque pixel counts; black (0x000) is ignored, it stays slot 0.
+    Repeatedly merges the two closest colours by Euclidean RGB distance on
+    the n*17 channels, ties keeping the lowest-index pair; the merged colour
+    is the pixel-count-weighted average rounded to the nearest n*17 (halves
+    up, like ocs()). A merged colour that equals a surviving cluster joins
+    it. Clusters stay sorted by colour.
+    Returns (final sorted colours, {original colour: final colour},
+    max squared 8-bit RGB error over the mapped originals).
+    """
+    clusters = [[c, counts[c], [c]] for c in sorted(counts) if c and counts[c] > 0]
+    while len(clusters) > max_colours:
+        best = None
+        for i, (c1, _, _) in enumerate(clusters):
+            r1, g1, b1 = rgb12(c1)
+            for j in range(i + 1, len(clusters)):
+                r2, g2, b2 = rgb12(clusters[j][0])
+                dist = (r1 - r2) ** 2 + (g1 - g2) ** 2 + (b1 - b2) ** 2
+                if best is None or dist < best[0]:
+                    best = (dist, i, j)
+        _, i, j = best
+        n = clusters[i][1] + clusters[j][1]
+        merged = 0
+        for shift in (8, 4, 0):
+            total = (clusters[i][1] * ((clusters[i][0] >> shift) & 15) +
+                     clusters[j][1] * ((clusters[j][0] >> shift) & 15))
+            merged |= ((total * 2 + n) // (n * 2)) << shift
+        originals = clusters[i][2] + clusters[j][2]
+        del clusters[j], clusters[i]
+        slot = next((k for k, c in enumerate(clusters) if c[0] == merged), None)
+        if slot is None:
+            slot = next((k for k, c in enumerate(clusters) if c[0] > merged),
+                        len(clusters))
+            clusters.insert(slot, [merged, n, originals])
+        else:
+            clusters[slot][1] += n
+            clusters[slot][2] += originals
+    mapping = {o: c for c, _, originals in clusters for o in originals}
+    error = max((sum((a - b) ** 2 for a, b in zip(rgb12(o), rgb12(mapping[o])))
+                 for o in mapping), default=0)
+    return [c for c, _, _ in clusters], mapping, error
+
+
 def read_rooms(path):
     """Strict independent Python decoder; the runtime uses existing roompack.c."""
     data = Path(path).read_bytes()
@@ -148,6 +195,21 @@ def used_tiles(values, info, tower_colour=0):
 
 def tile_colours(tile):
     return {ocs(p) for p in tile.getdata() if p[3] == 255}
+
+
+def tile_pixel_counts(values, info, tiles):
+    """Opaque pixel counts per OCS colour over the room's used tiles.
+
+    Input to reduce_palette(); the weight is source pixel multiplicity, so a
+    hue used by one tile merges before a room-filling hue does.
+    """
+    counts = {}
+    for tile in used_tiles(values, info):
+        for p in tiles[info["tileset"]][tile].getdata():
+            if p[3] == 255:
+                key = ocs(p)
+                counts[key] = counts.get(key, 0) + 1
+    return counts
 
 
 def room_colours(values, info, tiles, tower_colour=0):

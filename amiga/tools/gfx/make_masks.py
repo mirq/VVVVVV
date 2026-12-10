@@ -9,7 +9,9 @@ opaque; this is explicit, and never an RGB/luminance threshold.
 import argparse
 from pathlib import Path
 import struct
+import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from PIL import Image
 
 from room_assets import data_path

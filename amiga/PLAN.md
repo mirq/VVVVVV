@@ -75,7 +75,8 @@ because the same code also runs on little-endian Linux.
 - [x] Graphics: tiles/tiles2/tiles3 to 4-plane tiles + opacity masks with per-room palettes
       (`roomgfx.pak`, `tilesN.bin`), sprites/flipsprites to 1bpp masks, font to 1bpp
       (`amiga/tools/gfx`, formats in `FORMATS.md`).
-- [ ] Teleporter, minimap, ending images; the 15-colour reduction for rooms 337/338.
+- [x] Teleporter, minimap, ending, banners, elephant (`make_images.py`, V6IM); rooms 337/338
+      reduced 29 -> 15 colours (max error 61/76 of 255); every room now converts.
 - [x] Sound effects to ptplayer .sfx v2 (`amiga/tools/audio/make_sfx.py`): 28 effects,
       11025 Hz (8000 Hz for 4 long jingles), 162,454 bytes chip total.
 - [x] Music converter (`amiga/tools/audio/make_music.py`): 16 tracks to streamable 8-bit
@@ -145,5 +146,6 @@ plays effects only. Hand-made MODs can replace streaming later.
 | 2026-12-10 | `make_music.py` music converter; music streaming decision | lead | 16 `.v6m` files, 19,900,672 bytes, header `V6MU 0001 1f40` (v1, 8000 Hz) |
 | 2026-12-10 | Phase 2 compat layer + host build (commit 09c154c9) | amiga-mid-dev (Sonnet 5.5 via venice; first attempt on the default provider failed with ECONNREFUSED) | lead re-ran: both builds OK, `cmp` traces IDENTICAL, m68k check 769177 text / no soft-float |
 | 2026-12-10 | Gfx converters, colour report, ACE room browser (commit 6e1384bb) | amiga-code-expert-astra (stopped at its usage limit before writing its README) | lead rebuilt with Bartman 68000 (exe 39 KB), booted in FS-UAE: Space Station room identical to reference |
+| 2026-12-10 | Lab-room colour reduction, V6IM image converter | amiga-junior-dev | lead rebuilt: all gfx round-trip PASS, `PASS: 426 room metadata records`, exe builds |
 | 2026-12-10 | Paula audio driver (compile-only) | lead | Bartman -Wall -Wextra clean; .text 0x8ae bytes |
 | 2026-12-10 | `make_sfx.py` sound effect converter | lead | manifest: 28 files, 162,454 bytes; `00.sfx` header = v2, 517 words, 11025 Hz, raw, first word 0 |

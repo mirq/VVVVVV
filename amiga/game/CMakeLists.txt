@@ -10,7 +10,6 @@ set(VVVVVV_DATA "$ENV{VVVVVV_DATA}" CACHE PATH "Original VVVVVV data directory")
 if(NOT VVVVVV_DATA)
   set(VVVVVV_DATA "$ENV{HOME}/vvvvvv-data/data")
 endif()
-option(VVV_ALLOW_UNSUPPORTED_ROOMS "Flag over-15-colour rooms instead of failing conversion" ON)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 get_filename_component(REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 set(TOOLS "${REPO_ROOT}/amiga/tools")
@@ -25,11 +24,6 @@ file(GLOB LEVEL_SOURCES CONFIGURE_DEPENDS
   "${REPO_ROOT}/desktop_version/src/Tower.cpp")
 file(GLOB GFX_TOOLS CONFIGURE_DEPENDS "${TOOLS}/gfx/*.py")
 file(GLOB SOURCE_PNGS CONFIGURE_DEPENDS "${VVVVVV_DATA}/graphics/*.png")
-set(UNSUPPORTED_ARG "")
-if(VVV_ALLOW_UNSUPPORTED_ROOMS)
-  set(UNSUPPORTED_ARG --allow-unsupported)
-  message(WARNING "Browser build: Lab rooms 337/338 (29 nonblack colours) will be explicitly flagged, NOT quantized")
-endif()
 add_custom_command(
   OUTPUT "${LEVEL_DIR}/rooms.pak" "${LEVEL_DIR}/rooms.json"
   COMMAND "${Python3_EXECUTABLE}" "${TOOLS}/levels/extract_rooms.py"
@@ -38,12 +32,18 @@ add_custom_command(
   VERBATIM)
 set(GFX_OUTPUTS "${DATA_DIR}/rooms.pak" "${DATA_DIR}/roomgfx.pak"
   "${DATA_DIR}/tiles0.bin" "${DATA_DIR}/tiles1.bin" "${DATA_DIR}/tiles2.bin"
-  "${DATA_DIR}/sprites.bin" "${DATA_DIR}/flipsprites.bin" "${DATA_DIR}/font.bin")
+  "${DATA_DIR}/sprites.bin" "${DATA_DIR}/flipsprites.bin" "${DATA_DIR}/font.bin"
+  "${DATA_DIR}/teleporter.bin" "${DATA_DIR}/minimap.bin"
+  "${DATA_DIR}/gamecomplete.bin" "${DATA_DIR}/levelcomplete.bin"
+  "${DATA_DIR}/flipgamecomplete.bin" "${DATA_DIR}/fliplevelcomplete.bin"
+  "${DATA_DIR}/ending.bin" "${DATA_DIR}/elephant.bin")
 add_custom_command(
   OUTPUT ${GFX_OUTPUTS}
   COMMAND "${Python3_EXECUTABLE}" "${TOOLS}/gfx/make_tiles.py"
-          --levels "${LEVEL_DIR}" --data "${VVVVVV_DATA}" --out "${DATA_DIR}" ${UNSUPPORTED_ARG}
+          --levels "${LEVEL_DIR}" --data "${VVVVVV_DATA}" --out "${DATA_DIR}"
   COMMAND "${Python3_EXECUTABLE}" "${TOOLS}/gfx/make_masks.py"
+          --data "${VVVVVV_DATA}" --out "${DATA_DIR}"
+  COMMAND "${Python3_EXECUTABLE}" "${TOOLS}/gfx/make_images.py"
           --data "${VVVVVV_DATA}" --out "${DATA_DIR}"
   COMMAND "${Python3_EXECUTABLE}" "${TOOLS}/gfx/validate_gfx.py"
           --levels "${LEVEL_DIR}" --data "${VVVVVV_DATA}" --out "${DATA_DIR}"

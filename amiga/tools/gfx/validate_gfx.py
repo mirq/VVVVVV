@@ -3,11 +3,13 @@
 import argparse
 from pathlib import Path
 import struct
+import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from PIL import Image
 
-from room_assets import (common_args, ocs, read_rooms, room_metadata, room_colours,
-                         tile_images, used_tiles)
+from room_assets import (common_args, ocs, read_rooms, reduce_palette, room_metadata,
+                         room_colours, tile_images, tile_pixel_counts, used_tiles)
 
 
 def check(levels, data, out):
@@ -21,21 +23,25 @@ def check(levels, data, out):
         assert (magic, version, len(blob)) == (b"V6TL", 1, 8 + count * 40)
         packed.append([blob[8 + i * 40:48 + i * 40] for i in range(count)])
     checked = 0
-    skipped = []
+    reduced = []
     for i, (values, info) in enumerate(zip(rooms, meta)):
         offset = struct.unpack_from(">I", rg, 8 + 4 * i)[0]
         area, ts, flags, x, y, count, colours = struct.unpack_from(">BBHhhHH", rg, offset)
         assert (area, ts, x, y) == (info["area"], info["tileset"], info["x"], info["y"])
         expected = room_colours(values, info, tiles) - {0}
-        assert colours == len(expected)
         assert bool(flags & 2) == info["tower_background"]
+        assert not flags & 1, "flag bit 0 belonged to the removed unsupported mode"
         palette = struct.unpack_from(">16H", rg, offset + 12)
         assert palette[0] == 0
-        if flags & 1:
-            assert colours > 15 and count == 0
-            skipped.append(i)
-            continue
-        assert colours <= 15 and set(palette) - {0} == expected
+        remap = None
+        if len(expected) > 15:
+            # Recompute the deterministic reduction from source pixels.
+            final, remap, _ = reduce_palette(tile_pixel_counts(values, info, tiles))
+            assert colours == len(final) and list(palette) == [0] + final, i
+            reduced.append(i)
+        else:
+            assert colours == len(expected)
+            assert set(palette) - {0} == expected
         pairs = dict(struct.unpack_from(">HH", rg, offset + 84 + n * 4) for n in range(count))
         assert len(pairs) == count and set(pairs) == used_tiles(values, info)
         for tile, variant in pairs.items():
@@ -45,7 +51,10 @@ def check(levels, data, out):
                 for x in range(8):
                     pixel = source[y * 8 + x]
                     index = sum(((blob[p * 8 + y] >> (7 - x)) & 1) << p for p in range(4))
-                    assert palette[index] == (ocs(pixel) if pixel[3] else 0), (i, tile, x, y)
+                    target = ocs(pixel)
+                    if remap is not None:
+                        target = remap.get(target, target)
+                    assert palette[index] == (target if pixel[3] else 0), (i, tile, x, y)
                     assert bool(blob[32 + y] & (128 >> x)) == bool(pixel[3]), (i, tile, x, y)
             checked += 1
     for name, size in (("sprites", 32), ("flipsprites", 32), ("font", 8)):
@@ -62,7 +71,7 @@ def check(levels, data, out):
                     byte = blob[12 + f * size * size // 8 + y * size // 8 + x // 8]
                     assert bool(byte & (128 >> (x & 7))) == (im.getpixel((x0 + x, y0 + y))[3] >= 128)
     print(f"PASS: {len(rooms)} room metadata records; {checked} room/tile mappings; "
-          f"640 masks; explicit unsupported rooms {skipped}")
+          f"640 masks; reduced rooms {reduced}")
 
 
 def main():
