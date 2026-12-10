@@ -117,7 +117,7 @@ void print(uint32_t flags, int x, int y, const char* text, uint8_t r, uint8_t g,
 {
     if (s_fonttex == NULL) return;
 #ifdef VVV_AMIGA
-    if (scale_of(flags) <= 4 && !graphics.flipmode)
+    if (scale_of(flags) <= 4) /* flip mode: the renderer mirrors the glyphs */
     {
         const int cen = ((flags >> 18) & 3);
         if (cen == 1 || cen == 2)
@@ -186,6 +186,14 @@ void print(uint32_t flags, int x, int y, const char* text, uint8_t r, uint8_t g,
     int px = x;
     while ((cp = UTF8_next(&p)))
     {
+#ifdef VVV_AMIGA
+        if (graphics.flipmode)
+        {
+            /* mirrored glyph (the renderer flips text in flip mode) */
+            const unsigned short gl = (unsigned short)glyph_idx(cp);
+            if (vvv_text_glyphs(&gl, 1, px, y, r, g, b, 0, scale)) { px += step; continue; }
+        }
+#endif
         graphics.draw_grid_tile(s_fonttex, glyph_idx(cp), px, y, 8, 8, r, g, b, scale, scaley);
         px += step;
     }
@@ -199,13 +207,19 @@ int print_wrap(uint32_t flags, int x, int y, const char* text, uint8_t r, uint8_
     if (maxwidth < 0) maxwidth = 320;
     if (linespacing < 0) linespacing = 10;
     std::string w = string_wordwrap(flags, text, maxwidth);
+    /* flip mode (as the original): lines are stacked upwards from the last one, so that they
+     * read top to bottom once the whole screen is flipped */
+    int total = 1;
+    if (graphics.flipmode)
+        for (size_t k = 0; k < w.size(); k++) if (w[k] == '\n') total++;
     int lines = 0;
     size_t i = 0;
     while (i <= w.size())
     {
         size_t j = w.find('\n', i);
         std::string line = w.substr(i, j == std::string::npos ? std::string::npos : j - i);
-        print(flags, x, y + lines * linespacing, line.c_str(), r, g, b);
+        const int row = graphics.flipmode ? total - 1 - lines : lines;
+        print(flags, x, y + row * linespacing, line.c_str(), r, g, b);
         lines++;
         if (j == std::string::npos) break;
         i = j + 1;

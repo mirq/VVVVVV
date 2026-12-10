@@ -59,6 +59,8 @@ UBYTE hwPen(UBYTE r, UBYTE g, UBYTE b);
 /* wait until the blitter is idle (before rewriting a chip buffer a blit may still read) */
 void hwBlitIdle(void);
 /* this frame's colour 0 (backdrop behind the tiles) */
+/* flip mode: show the pages upside down (copper, no drawing cost) */
+void hwSetFlip(UBYTE on);
 void hwBackdrop(UBYTE r, UBYTE g, UBYTE b);
 void hwFillStripes(WORD x, WORD y, WORD w, WORD h, UBYTE penEven, UBYTE penOdd);
 void hwFill(WORD x, WORD y, WORD w, WORD h, UBYTE pen, UBYTE behind);

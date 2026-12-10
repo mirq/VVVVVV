@@ -189,7 +189,13 @@ static WORD s_backdrop = -1;
 void hwBackdrop(UBYTE r, UBYTE g, UBYTE b) {
 	s_backdrop = (WORD)((s_ocsLevel[r] << 8) | (s_ocsLevel[g] << 4) | s_ocsLevel[b]);
 }
-static volatile UBYTE s_flipPending; /* a flip is queued for the next vertical blank */
+static volatile UBYTE s_flipPending;
+/* Flip mode: the whole picture upside down, as the original's final vertical flip. The display
+ * starts at the page's last row and a negative modulo walks the rows upwards: no drawing cost.
+ * The game area (rows 8-247 of 256) maps onto itself. */
+static UBYTE s_displayFlip;
+void hwSetFlip(UBYTE on) { s_displayFlip = on ? 1 : 0; }
+static void applyFlip(void); /* a flip is queued for the next vertical blank */
 static UWORD s_palNext[32];          /* colours the vertical-blank handler writes with it */
 
 /* ------------------------------------------------------------------ blitter helpers */
@@ -462,10 +468,34 @@ void hwFramePresent(void) {
 	blitWait();
 	g_hwWaitLines = 0;
 	viewProcessManagers(s_view);
+	applyFlip();
 	copProcessBlocks();
 	s_flipPending = 1;
 	s_frameActive = 0;
 	PROF_ADD(1);
+}
+
+/* Rewrite the simple buffer's copper block after simpleBufferProcess(): modulos [2,3], shift [4]
+ * and the plane pointers of the page just finished (now pFront) for the current flip state. */
+static void applyFlip(void) {
+	tCopBlock *pBlock = s_buffer->pCopBlock;
+	tCopList *pCopList = s_view->pCopList;
+	if(!pBlock) {
+		return;
+	}
+	const tBitMap *bm = s_buffer->pFront;
+	const UWORD fetch = GAME_W / 8;
+	const ULONG offs = (MARGIN / 16) * 2 + (s_displayFlip ? (ULONG)(HEIGHT - 1) * bm->BytesPerRow : 0);
+	const UWORD mod = s_displayFlip ? (UWORD)(-(WORD)(bm->BytesPerRow + fetch)) : (UWORD)(bm->BytesPerRow - fetch);
+	pBlock->uwCurrCount = 2;
+	copMove(pCopList, pBlock, &g_pCustom->bpl1mod, mod);
+	copMove(pCopList, pBlock, &g_pCustom->bpl2mod, mod);
+	copMove(pCopList, pBlock, &g_pCustom->bplcon1, 0);
+	for(UBYTE i = 0; i < BPP; ++i) {
+		ULONG a = (ULONG)bm->Planes[i] + offs;
+		copMove(pCopList, pBlock, &g_pBplFetch[i].uwHi, a >> 16);
+		copMove(pCopList, pBlock, &g_pBplFetch[i].uwLo, a & 0xFFFF);
+	}
 }
 
 /* ------------------------------------------------------------------ colours */

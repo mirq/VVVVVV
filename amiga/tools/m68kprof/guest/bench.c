@@ -167,6 +167,7 @@ void hwFill(WORD x, WORD y, WORD w, WORD h, UBYTE pen, UBYTE behind) {
 }
 void hwPixel(WORD x, WORD y, UBYTE pen, UBYTE behind) { (void)x; (void)y; (void)pen; (void)behind; }
 void hwBlitIdle(void) {}
+void hwSetFlip(UBYTE on) { (void)on; }
 void hwBackdrop(UBYTE r, UBYTE g, UBYTE b) { (void)r; (void)g; (void)b; }
 void hwFillStripes(WORD x, WORD y, WORD w, WORD h, UBYTE penEven, UBYTE penOdd) { (void)x; (void)y; (void)w; (void)h; (void)penEven; (void)penOdd; }
 void hwStars(UWORD n, const WORD *xs, const WORD *ys, const UBYTE *pens, UBYTE behind) { (void)n; (void)xs; (void)ys; (void)pens; (void)behind; }

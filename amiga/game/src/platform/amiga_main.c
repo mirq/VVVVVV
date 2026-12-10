@@ -330,7 +330,15 @@ void genericCreate(void) {
 		ULONG len = 0;
 		UBYTE *spec = vvvFsLoad("debugstart.txt", &len);
 		extern UBYTE vvv_port_start_mode(int mode);
-		if(spec && len > 0 && spec[0] == 'm') {
+		extern void vvv_port_set_flipmode(int on);
+		/* "flip" anywhere in the file: start in flip mode */
+		for(ULONG i = 0; spec && i + 4 <= len; ++i) {
+			if(spec[i] == 'f' && spec[i + 1] == 'l' && spec[i + 2] == 'i' && spec[i + 3] == 'p') {
+				vvv_port_set_flipmode(1);
+				break;
+			}
+		}
+		if(spec && len > 0 && spec[0] == 'm' && len > 1 && spec[1] == 'o') {
 			/* "mode N": a StartMode (time trial, intermission, secret lab...) */
 			int n = 0;
 			for(ULONG i = 0; i < len; ++i) if(spec[i] >= '0' && spec[i] <= '9') n = n * 10 + (spec[i] - '0');

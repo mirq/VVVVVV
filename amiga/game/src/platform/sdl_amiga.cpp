@@ -95,6 +95,9 @@ static bool s_pendingClear;
  * only hash their calls and flip. If a skipped frame turns out different, the stale page is
  * shown once and the next frame is drawn in full (a one-frame delay on change). */
 static ULONG s_frameHash, s_lastHash;
+/* flip mode (graphics.flipmode): the display is flipped by hw; text and text-box portraits are
+ * drawn mirrored so that they read upright, like the original's per-glyph negative scale */
+static bool s_flip;
 static UBYTE s_stableFrames;
 static bool s_skip, s_frameOpen;
 static inline __attribute__((always_inline)) void hashMix(ULONG v)
@@ -444,8 +447,14 @@ bool vvv_grid_tile(SDL_Texture* S, int t, int x, int y, int w, int h, int scalex
     const UWORD cols = S->gridCols;
     const UWORD row = (UWORD)((UWORD)t / cols), col = (UWORD)((UWORD)t % cols);
     const int ax = scalex < 0 ? -scalex : scalex, ay = scaley < 0 ? -scaley : scaley;
-    return renderInts(S, (int)mulu16(col, (UWORD)w), (int)mulu16(row, (UWORD)h), w, h, x, y,
+    /* vertically mirrored sprite (text-box portraits in flip mode): the flipped sprite sheet has
+     * every frame mirrored in place */
+    const Kind kind = S->kind;
+    if (scaley < 0 && kind == K_SPRITES) S->kind = K_FLIPSPRITES;
+    const bool r = renderInts(S, (int)mulu16(col, (UWORD)w), (int)mulu16(row, (UWORD)h), w, h, x, y,
         ax == 1 ? w : (int)mulu16((UWORD)w, (UWORD)ax), ay == 1 ? h : (int)mulu16((UWORD)h, (UWORD)ay));
+    S->kind = kind;
+    return r;
 }
 
 /* Starfield (Graphics::drawbackground case 1): stars are behind the tile layer. */
@@ -660,6 +669,16 @@ static void clearTextRows(UBYTE* buf, UWORD bytes)
 {
     for (UWORD r = 0; r < TEXT_ROWS; r++) memset(buf + r * TEXT_ROWBYTES, 0, bytes);
 }
+/* mirror the TEXT_ROWS rows top to bottom (glyph cell + 1 outline row each side) */
+static void flipTextRows(UBYTE* buf, UWORD bytes)
+{
+    for (UWORD a = 0, b = TEXT_ROWS - 1; a < b; a++, b--)
+    {
+        UBYTE* ra = buf + a * TEXT_ROWBYTES;
+        UBYTE* rb = buf + b * TEXT_ROWBYTES;
+        for (UWORD i = 0; i < bytes; i++) { const UBYTE t = ra[i]; ra[i] = rb[i]; rb[i] = t; }
+    }
+}
 
 static bool textGlyphs(const UWORD* glyphs, int n, int x, int y, Uint8 r, Uint8 g, Uint8 b, int outline, int scale = 1);
 /* scale 1-4 (PR_2X.. PR_4X); false: the caller draws glyph by glyph */
@@ -758,6 +777,7 @@ static bool textGlyphs(const UWORD* glyphs, int n, int x, int y, Uint8 r, Uint8 
     const UWORD rowBytes = scale > 1 ? BIG_ROWBYTES : TEXT_ROWBYTES, rows = (UWORD)(TEXT_ROWS * scale);
     UBYTE* const textMask = scale > 1 ? s_bigBuf : s_textBuf;
     UBYTE* const outlineMask = scale > 1 ? s_bigBuf + BIG_ROWBYTES * BIG_ROWS : s_textOutline;
+    if (s_flip) flipTextRows(s_textBuf, used);
     if (scale > 1)
     {
         hwBlitIdle(); /* the big buffers may still be read by the previous string's blit */
@@ -782,6 +802,7 @@ static bool textGlyphs(const UWORD* glyphs, int n, int x, int y, Uint8 r, Uint8 
                 dst[2] |= src[2];
             }
         }
+        if (s_flip) flipTextRows(s_textOutline, used);
         if (scale > 1) scaleMask(s_textOutline, (UWORD)(n + 2), outlineMask, scale, tab);
         const UBYTE black = hwPen(0, 0, 0);
         if (!hwMaskBlit(outlineMask, rowBytes, (UWORD)w, rows, (WORD)dx, (WORD)dy, black, s_behind))
@@ -1010,6 +1031,8 @@ bool vvv_lab_box(int x, int y, int w, int h, int r, int g, int b)
  * drawn as one blit of a strip built in chip RAM instead of n tile calls. Returns false when it
  * cannot (the caller then draws the tiles one by one). */
 static UBYTE* s_runBuf; /* chip, 8 rows x up to 10 bytes, +2 for the shifted blit's extra word */
+void vvv_set_flipmode(int on) { s_flip = on != 0; }
+
 bool vvv_tile_run(SDL_Texture* S, int t, int x, int y, int n)
 {
     if (!S || !isScreen(s_target) || n <= 0 || n > 8 || t < 0) return false;
@@ -1077,6 +1100,8 @@ void vvv_present(void)
         s_pendingClear = false;
     }
     hashMix(s_warpRequest);
+    hashMix(s_flip ? 0xF11Bu : 0u);
+    hwSetFlip(s_flip);
     const bool same = s_frameHash == s_lastHash;
     s_lastHash = s_frameHash;
     s_frameOpen = false;

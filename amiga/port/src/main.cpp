@@ -549,6 +549,9 @@ extern "C" bool vvv_port_init(void)
 
 /* One logic tick. Equivalent to one pass of the original deltaloop's
  * "while (accumulator >= timestep)" body followed by its render step. */
+#ifdef VVV_AMIGA
+extern "C" void vvv_set_flipmode(int on); /* amiga/game/src/platform/sdl_amiga.cpp */
+#endif
 extern "C" void vvv_port_tick(bool render)
 {
     vvv_perf_mark(0);
@@ -566,6 +569,9 @@ extern "C" void vvv_port_tick(bool render)
         const struct ImplFunc* implfunc = &(*active_funcs)[*active_func_index];
         if (implfunc->type == Func_delta && implfunc->func != NULL)
         {
+#ifdef VVV_AMIGA
+            vvv_set_flipmode(graphics.flipmode);
+#endif
             graphics.clear();
             graphics.set_render_target(graphics.gameTexture);
             vvv_perf_mark(115);
@@ -604,6 +610,9 @@ extern "C" int vvv_port_debug_state(int what)
 
 /* Testing aid (debugstart.txt "mode N"): start one of the game's modes directly, N = StartMode
  * (3-8 time trials, 11 secret lab, 12-19 intermissions; see Script.h). */
+/* Testing aid (debugstart.txt "flip"): the next game starts in flip mode */
+extern "C" void vvv_port_set_flipmode(int on) { graphics.setflipmode = on != 0; }
+
 extern "C" bool vvv_port_start_mode(int mode)
 {
     if (mode < 0 || mode > Start_INTERMISSION2_VICTORIA) return false;
