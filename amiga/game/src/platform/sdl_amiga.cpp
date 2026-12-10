@@ -668,6 +668,15 @@ void vvv_stars(const SDL_Rect* stars, const int* speeds, int n, int brightAbove)
     if (!isScreen(s_target)) return;
     ensureFrame(s_target);
     needRealFrame();
+#ifdef VVV_NO_STARFIELD
+    /* port option (default): no moving background, the room stays plain black behind */
+    s_drawn++;
+    return;
+#endif
+#ifdef VVV_STAR_LINES
+    /* port option: sliding vertical lines on hardware sprites instead of the starfield */
+    if (hwLineSprites()) { s_drawn++; return; }
+#endif
     /* hardware sprites first (no drawing, no restore); blitter stars if that is not possible */
     {
         WORD sx[64], sy[64];
@@ -1053,6 +1062,10 @@ static bool renderInts(SDL_Texture* S, const int sx, const int sy, const int sw,
         int frame = (int)mulu16((UWORD)(sy >> 5), (UWORD)(S->w >> 5)) + (sx >> 5);
         if (frame >= 192) return true;
         pen = hpen;
+        /* whole 32x32 frame on top of the tiles: one interleaved bob blit */
+        if (scale == 1 && sw == 32 && sh == 32 && !(sx & 31) && !(sy & 31) && !s_behind &&
+            hwBobBlit(sp + 12 + frame * 128, (WORD)dx, (WORD)dy, pen))
+            break;
         if (!(scale == 1 && sw == 32 && sh == 32 && !(sx & 31) && !(sy & 31) &&
               hwMaskBlit(sp + 12 + frame * 128, 4, 32, 32, dx, dy, pen, s_behind)))
             hwMask(sp + 12 + frame * 128, 4, sx & 31, sy & 31, sw, sh, dx, dy, scale, pen, s_behind);

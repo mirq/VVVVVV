@@ -202,9 +202,10 @@ static volatile UBYTE s_flipPending;
  * the list of the page on screen. */
 #define SPR_CH 4
 #define SPR_PER_CH 48
-#define SPR_WORDS (SPR_PER_CH * 6 + 2)
+#define SPR_WORDS 470 /* stars: SPR_PER_CH * 6 + 2 = 290; lines: 2 + 230 * 2 + 2 = 464 */
 static UWORD *s_sprBuf[2][SPR_CH], *s_sprBlank;
 static UBYTE s_sprBack, s_sprReady;
+static UBYTE s_sprMode[2]; /* buffer content: 0 star segments, 1/2 line data (flip off/on) */
 static volatile UBYTE s_sprShow = 0xFF, s_sprNext = 0xFF;
 /* Flip mode: the whole picture upside down, as the original's final vertical flip. The display
  * starts at the page's last row and a negative modulo walks the rows upwards: no drawing cost.
@@ -700,6 +701,60 @@ static void fillBlit(WORD bx0, WORD by0, WORD bx1, WORD by1, UBYTE pen, UBYTE be
 /* 2x2 stars as sprite segments: n stars at game x/y, bright[i] = light grey. Returns 0 when the
  * sprites cannot be used this frame (buffers missing, or the colour slots are already taken),
  * the caller then draws them with hwStars. */
+/* Background lines (VVV_STAR_LINES, instead of the starfield): four 2-pixel vertical lines on
+ * sprites 0-3 over the game area, sliding left at different speeds behind the playfield. The
+ * line data is written once per buffer; each frame only the two control words change. */
+UBYTE hwLineSprites(void) {
+	if(!s_frameActive || !s_sprBlank) {
+		return 0;
+	}
+	static const UBYTE slots[4] = {1, 2, 5, 6};
+	for(UBYTE k = 0; k < 4; ++k) {
+		if(slots[k] < s_nDyn) {
+			return 0;
+		}
+	}
+	s_starSlots = (1 << 1) | (1 << 2) | (1 << 5) | (1 << 6);
+	s_dynPal[1] = s_dynPal[5] = 0x222;
+	s_dynPal[2] = s_dynPal[6] = 0x555;
+	/* game rows 0..229 (the room-name bar below stays clear), mirrored in flip mode */
+	const WORD top = (WORD)s_view->ubPosY + (WORD)s_vport->uwOffsY;
+	WORD r0 = 8, r1 = 8 + 229;
+	if(s_displayFlip) {
+		WORD a = (HEIGHT - 1) - r1, b = (HEIGHT - 1) - r0;
+		r0 = a; r1 = b;
+	}
+	const UWORD vstart = (UWORD)(top + r0), vstop = (UWORD)(top + r1 + 1), lines = (UWORD)(r1 - r0 + 1);
+	const UBYTE mode = s_displayFlip ? 2 : 1;
+	if(s_sprMode[s_sprBack] != mode) {
+		for(UBYTE c = 0; c < SPR_CH; ++c) {
+			UWORD *p = s_sprBuf[s_sprBack][c] + 2;
+			/* channels 0/1: dim (colour 1 = COLOR17/21), 2/3: bright (colour 2 = COLOR18/22) */
+			const UWORD a = c < 2 ? 0xC000 : 0, b = c < 2 ? 0 : 0xC000;
+			for(UWORD i = 0; i < lines; ++i) {
+				*p++ = a;
+				*p++ = b;
+			}
+			*p++ = 0;
+			*p = 0;
+		}
+		s_sprMode[s_sprBack] = mode;
+	}
+	static WORD s_lineX[SPR_CH] = {40, 120, 200, 280};
+	static const BYTE s_lineSpeed[SPR_CH] = {1, 2, 3, 4};
+	for(UBYTE c = 0; c < SPR_CH; ++c) {
+		WORD x = (WORD)(s_lineX[c] - s_lineSpeed[c]);
+		if(x < 0) x += GAME_W;
+		s_lineX[c] = x;
+		const UWORD h = (UWORD)(128 + x);
+		UWORD *p = s_sprBuf[s_sprBack][c];
+		p[0] = (UWORD)(((vstart & 0xFF) << 8) | ((h >> 1) & 0xFF));
+		p[1] = (UWORD)(((vstop & 0xFF) << 8) | ((vstart >> 8) & 1) << 2 | ((vstop >> 8) & 1) << 1 | (h & 1));
+	}
+	s_sprReady = 1;
+	return 1;
+}
+
 UBYTE hwStarSprites(UWORD n, const WORD *xs, const WORD *ys, const UBYTE *bright) {
 	if(!s_frameActive || !s_sprBlank) {
 		return 0;
@@ -753,6 +808,7 @@ UBYTE hwStarSprites(UWORD n, const WORD *xs, const WORD *ys, const UBYTE *bright
 	while(m > 0 && line[s_order[m - 1]] == 0x7FFF) {
 		--m;
 	}
+	s_sprMode[s_sprBack] = 0; /* star segments overwrite line data */
 	UWORD *w[SPR_CH];
 	WORD freeFrom[SPR_CH];
 	UBYTE count[SPR_CH];
@@ -1049,6 +1105,83 @@ UBYTE hwMask2Blit(const UBYTE *text, const UBYTE *outline, UWORD rowBytes, UWORD
 		g_pCustom->bltcpt = g_pCustom->bltdpt = s_page->bm->Planes[p] + offs;
 		g_pCustom->bltsize = (h << 6) | words;
 	}
+	PROF_ADD(3);
+	return 1;
+}
+
+/* ---- interleaved bobs for 32x32 sprites ----
+ * A sprite frame in one pen as a classic interleaved bob: B = the coloured image (5 plane rows
+ * per pixel row), A = its mask repeated for each plane row, C/D = the interleaved page, one blit
+ * (D = A ? B : C) instead of one masked blit per plane. Built on demand per (frame, pen) and
+ * kept in a small cache; each row has a zero third word for shifted blits. */
+#define BOB_SLOTS 16
+#define BOB_ROWBYTES 6
+#define BOB_BYTES (32 * BPP * BOB_ROWBYTES)
+static UBYTE *s_bobImg[BOB_SLOTS], *s_bobMask[BOB_SLOTS];
+static const UBYTE *s_bobKeyMask[BOB_SLOTS];
+static UBYTE s_bobKeyPen[BOB_SLOTS], s_bobNext;
+UBYTE hwBobBlit(const UBYTE *mask32, WORD dx, WORD dy, UBYTE pen) {
+	if(!s_frameActive) {
+		return 1;
+	}
+	WORD bx = dx + MARGIN, by = dy + 8;
+	WORD x0 = bx & ~15;
+	if(bx < 0 || x0 + 48 > WIDTH || by < 0 || by + 32 > HEIGHT) {
+		return 0;
+	}
+	UBYTE slot = 0xFF;
+	for(UBYTE i = 0; i < BOB_SLOTS; ++i) {
+		if(s_bobKeyMask[i] == mask32 && s_bobKeyPen[i] == pen && s_bobImg[i]) {
+			slot = i;
+			break;
+		}
+	}
+	if(slot == 0xFF) {
+		slot = s_bobNext;
+		s_bobNext = (UBYTE)((s_bobNext + 1) & (BOB_SLOTS - 1));
+		if(!s_bobImg[slot]) {
+			s_bobImg[slot] = memAllocChip(BOB_BYTES);
+			s_bobMask[slot] = memAllocChip(BOB_BYTES);
+			if(!s_bobImg[slot] || !s_bobMask[slot]) {
+				if(s_bobImg[slot]) memFree(s_bobImg[slot], BOB_BYTES);
+				if(s_bobMask[slot]) memFree(s_bobMask[slot], BOB_BYTES);
+				s_bobImg[slot] = s_bobMask[slot] = 0;
+				return 0;
+			}
+		}
+		blitWait(); /* the slot may still be read by a blit */
+		UWORD *mi = (UWORD *)s_bobMask[slot], *im = (UWORD *)s_bobImg[slot];
+		for(UWORD r = 0; r < 32; ++r) {
+			const UWORD m0 = (UWORD)((mask32[r * 4] << 8) | mask32[r * 4 + 1]);
+			const UWORD m1 = (UWORD)((mask32[r * 4 + 2] << 8) | mask32[r * 4 + 3]);
+			for(UBYTE p = 0; p < BPP; ++p) {
+				*mi++ = m0; *mi++ = m1; *mi++ = 0;
+				if((pen >> p) & 1) {
+					*im++ = m0; *im++ = m1; *im++ = 0;
+				}
+				else {
+					*im++ = 0; *im++ = 0; *im++ = 0;
+				}
+			}
+		}
+		s_bobKeyMask[slot] = mask32;
+		s_bobKeyPen[slot] = pen;
+	}
+	PROF_T0();
+	++g_hwProfN[1];
+	addDirty(bx, by, bx + 32, by + 32);
+	const UWORD shift = bx & 15;
+	blitWait();
+	g_pCustom->bltcon0 = (shift << 12) | USEA | USEB | USEC | USED | 0xCA;
+	g_pCustom->bltcon1 = (UWORD)(shift << 12);
+	g_pCustom->bltafwm = 0xFFFF;
+	g_pCustom->bltalwm = 0xFFFF; /* the third source word is zero */
+	g_pCustom->bltamod = g_pCustom->bltbmod = 0;
+	g_pCustom->bltcmod = g_pCustom->bltdmod = PLANE_ROW - 6;
+	g_pCustom->bltapt = s_bobMask[slot];
+	g_pCustom->bltbpt = s_bobImg[slot];
+	g_pCustom->bltcpt = g_pCustom->bltdpt = s_page->bm->Planes[0] + ROW(by) + (x0 >> 3);
+	g_pCustom->bltsize = ((32 * BPP) << 6) | 3;
 	PROF_ADD(3);
 	return 1;
 }
@@ -1644,6 +1777,11 @@ void hwDestroy(void) {
 	if(s_fontW) memFree(s_fontW, (ULONG)s_fontCount * 16);
 	if(s_tileW[0]) memFree(s_tileW[0], 1200 * 16);
 	if(s_tileW[1]) memFree(s_tileW[1], 1200 * 16);
+	for(UBYTE i = 0; i < BOB_SLOTS; ++i) {
+		if(s_bobImg[i]) memFree(s_bobImg[i], BOB_BYTES);
+		if(s_bobMask[i]) memFree(s_bobMask[i], BOB_BYTES);
+		s_bobImg[i] = s_bobMask[i] = 0;
+	}
 	freeAsset(&s_font);
 	if(s_finalPal.data) freeAsset(&s_finalPal);
 	freeAsset(&s_sprites[0]);

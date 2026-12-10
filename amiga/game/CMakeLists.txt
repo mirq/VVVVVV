@@ -131,7 +131,17 @@ set(AMIGA_SRCS
 add_executable(vvvvvv.elf ${GAME_CXX_SRCS} ${GAME_C_SRCS} ${AMIGA_SRCS})
 target_include_directories(vvvvvv.elf PRIVATE src/core src/audio ${PLATFORM_DIR}
   "${PORT_DIR}/compat" "${VIEW_DIR}")
+# Port options for the moving backgrounds (starfield of the space station, final stretch):
+# none at all (default, cheapest), or sliding vertical lines on hardware sprites
+option(VVV_NO_STARFIELD "No starfield background (plain black)" ON)
+option(VVV_STAR_LINES "Background lines instead of the starfield" OFF)
 target_compile_definitions(vvvvvv.elf PRIVATE VVV_PORT VVV_AMIGA)
+if(VVV_NO_STARFIELD)
+  target_compile_definitions(vvvvvv.elf PRIVATE VVV_NO_STARFIELD)
+endif()
+if(VVV_STAR_LINES)
+  target_compile_definitions(vvvvvv.elf PRIVATE VVV_STAR_LINES)
+endif()
 option(VVV_PERF_OVERLAY "Show the logic/render raster-line overlay from the start (F10/Help toggles)" OFF)
 # prof_isr.c holds a top-level asm interrupt wrapper that LTO cannot see into.
 set_source_files_properties(${PLATFORM_DIR}/prof_isr.c ${PLATFORM_DIR}/stack_switch.c

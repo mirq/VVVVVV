@@ -228,6 +228,15 @@ Speed round 3 (2026-12-10, measured on the emulated A500 with the overlay's own 
   hwAllocChip slots 8 -> 16 (with the text cache the renderer's chip buffers exceeded 8; an
   intermission run before the change showed garbage at the bottom of the screen).
 
+- User request (2026-12-10): no moving background (VVV_NO_STARFIELD, default ON; the
+  starfield and the sliding-lines variant VVV_STAR_LINES stay as options) and player/enemies
+  as real interleaved bobs: each 32x32 sprite frame in its pen is cached (16 slots, chip) as a
+  5-plane image + repeated mask and drawn with ONE blit (D = A ? B : C) instead of 5 masked
+  blits. 'Traffic Jam' (115,103), FS-UAE: render 618-677 -> 420-423 lines (objects 220 ->
+  133), whole tick 933-993 -> 745-758, game speed ~71% -> ~80%. Fixed-point arithmetic is not
+  the problem there: vfloat ops + software mul/div are ~9,300 of ~168,000 CPU cycles per tick
+  (5.5%); the frame time is mostly blitter/display DMA.
+
 ### Phase 4 — Story and UI
 - [x] Scripts and cutscenes (intro), text boxes, outlined room names, quick/tele saves.
 - [x] Map screen: striped 'covered' fog as merged rectangles (one blit per plane each),

@@ -177,6 +177,8 @@ UBYTE hwTowerActive(void) { return 0; }
 UBYTE hwNameColour(UBYTE on, UBYTE r, UBYTE g, UBYTE b) { (void)r; (void)g; (void)b; return on ? 31 : 0; }
 void hwSetFlip(UBYTE on) { (void)on; }
 UBYTE hwStarSprites(UWORD n, const WORD *xs, const WORD *ys, const UBYTE *bright) { (void)n; (void)xs; (void)ys; (void)bright; return 1; }
+UBYTE hwLineSprites(void) { return 1; }
+UBYTE hwBobBlit(const UBYTE *m, WORD dx, WORD dy, UBYTE pen) { (void)m; (void)dx; (void)dy; (void)pen; return 1; }
 void hwBackdrop(UBYTE r, UBYTE g, UBYTE b) { (void)r; (void)g; (void)b; }
 void hwFillStripes(WORD x, WORD y, WORD w, WORD h, UBYTE penEven, UBYTE penOdd) { (void)x; (void)y; (void)w; (void)h; (void)penEven; (void)penOdd; }
 void hwStars(UWORD n, const WORD *xs, const WORD *ys, const UBYTE *pens, UBYTE behind) { (void)n; (void)xs; (void)ys; (void)pens; (void)behind; }

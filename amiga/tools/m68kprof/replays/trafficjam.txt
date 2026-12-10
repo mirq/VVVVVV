@@ -1,0 +1,9 @@
+# Traffic Jam (115,103), standing then walking
+@start 115,103,232,163,0
+@ticks 600
+40
+@reset
+200
+80 L
+80 R
+200
