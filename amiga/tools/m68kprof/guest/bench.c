@@ -156,12 +156,17 @@ void hwFrameBegin(UBYTE base) { (void)base; s_frameActive = 1; }
 UBYTE hwFrameActive(void) { return s_frameActive; }
 void hwWaitFrame(void) {}
 void hwFramePresent(void) { s_frameActive = 0; }
+void hwPresentUnchanged(void) { s_frameActive = 0; }
+void hwBeginPensOnly(void) {}
+void hwPresentNothing(void) {}
+void vvvPresentSkipped(void) {}
 void hwDim(UBYTE amount) { (void)amount; }
 UBYTE hwPen(UBYTE r, UBYTE g, UBYTE b) { return (UBYTE)(16 + ((r ^ g ^ b) & 15)); }
 void hwFill(WORD x, WORD y, WORD w, WORD h, UBYTE pen, UBYTE behind) {
 	(void)x; (void)y; (void)w; (void)h; (void)pen; (void)behind;
 }
 void hwPixel(WORD x, WORD y, UBYTE pen, UBYTE behind) { (void)x; (void)y; (void)pen; (void)behind; }
+void hwFillStripes(WORD x, WORD y, WORD w, WORD h, UBYTE penEven, UBYTE penOdd) { (void)x; (void)y; (void)w; (void)h; (void)penEven; (void)penOdd; }
 void hwStars(UWORD n, const WORD *xs, const WORD *ys, const UBYTE *pens, UBYTE behind) { (void)n; (void)xs; (void)ys; (void)pens; (void)behind; }
 UBYTE hwMaskBlit(const UBYTE *mask, UWORD rowBytes, UWORD w, UWORD h, WORD dx, WORD dy, UBYTE pen, UBYTE behind) {
 	(void)mask; (void)rowBytes; (void)w; (void)h; (void)dx; (void)dy; (void)pen; (void)behind;

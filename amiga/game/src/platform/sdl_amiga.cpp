@@ -82,18 +82,53 @@ static UWORD s_drawn = 0;
 static UBYTE s_warpRequest, s_warpColour, s_warpPhase;
 extern "C" UWORD vvvLastRoomId; /* set by the roompack wrappers (amiga_main.c) */
 extern "C" void vvvPresent(void);
+extern "C" void vvvPresentSkipped(void);
 
 static inline __attribute__((always_inline)) bool isScreen(const SDL_Texture* t) { return t && (t->kind == K_GAME || t->kind == K_GAMEPLAY || t->kind == K_MENU); }
 
 static bool s_pendingClear;
+
+/* ---- static-frame skipping ----
+ * Menus, the map and the title (frames that start from black) are often identical from frame
+ * to frame, and redrawing them is expensive (the map is ~400 boxes). Every draw call is
+ * hashed; after two identical frames in a row both pages hold that image, so later frames
+ * only hash their calls and flip. If a skipped frame turns out different, the stale page is
+ * shown once and the next frame is drawn in full (a one-frame delay on change). */
+static ULONG s_frameHash, s_lastHash;
+static UBYTE s_stableFrames;
+static bool s_skip, s_frameOpen;
+static inline void hashMix(ULONG v)
+{
+    /* rotate + xor + add: no 32-bit multiply (that is a __mulsi3 call on the 68000) */
+    const ULONG h = (s_frameHash << 5) | (s_frameHash >> 27);
+    s_frameHash = (h ^ v) + 0x9E3779B9UL;
+}
+static inline void hash4(ULONG a, ULONG b, ULONG c, ULONG d)
+{
+    hashMix(a); hashMix(b); hashMix(c); hashMix(d);
+}
+
 static void ensureFrame(const SDL_Texture* target)
 {
-    if (hwFrameActive()) return;
+    if (s_frameOpen) return;
+    s_frameOpen = true;
     s_pendingClear = false;
+    s_frameHash = 2166136261UL;
     s_frameBase = target->kind == K_GAMEPLAY ? HW_BASE_PRISTINE : HW_BASE_BLACK;
-    hwFrameBegin(s_frameBase);
     s_behind = s_frameBase == HW_BASE_PRISTINE;
     s_drawn = 0;
+    s_skip = s_frameBase == HW_BASE_BLACK && s_stableFrames >= 2;
+    if (s_skip) hwBeginPensOnly();
+    else hwFrameBegin(s_frameBase);
+}
+
+/* a call that cannot be skipped (tile layer, stars, tower...) ends skipping for this frame */
+static void needRealFrame(void)
+{
+    if (!s_skip) return;
+    s_skip = false;
+    s_stableFrames = 0;
+    hwFrameBegin(s_frameBase);
 }
 
 static void rebuildIfNeeded(void)
@@ -276,7 +311,7 @@ bool SDL_RenderClear(SDL_Renderer*)
     /* Do not start the frame here: the first real draw decides whether it starts from the
      * room's tile layer (gameplay) or black (menus). Starting it from a clear of the 'game'
      * texture and then switching to the tile layer cost two full-page blits per frame. */
-    if (isScreen(s_target) && !hwFrameActive()) s_pendingClear = true;
+    if (isScreen(s_target) && !s_frameOpen) s_pendingClear = true;
     return true;
 }
 
@@ -286,10 +321,14 @@ static void fillScreen(int x, int y, int w, int h, Uint8 r, Uint8 g, Uint8 b, Ui
     if (full && s_dblend == SDL_BLENDMODE_BLEND && a < 255)
     {
         /* whole-screen fade overlay: dim the palette (the overlay colour is black in the game's fades) */
+        hashMix(0xD1);
         hwDim(a);
         return;
     }
+    /* hash the palette slot, not the colour: colour-only changes are palette updates */
     UBYTE pen = hwPen(r, g, b);
+    hash4(0xF111, ((ULONG)(UWORD)x << 16) | (UWORD)y, ((ULONG)(UWORD)w << 16) | (UWORD)h, pen);
+    if (s_skip) return;
     if (full && pen == 0 && s_drawn == 0) { s_drawn++; return; } /* clear of an already clean page */
     s_drawn++;
     hwFill(x, y, w, h, pen, s_behind);
@@ -314,6 +353,8 @@ bool SDL_RenderRect(SDL_Renderer*, const SDL_FRect* r)
     int x = r ? (int)r->x : 0, y = r ? (int)r->y : 0, w = r ? (int)r->w : 320, h = r ? (int)r->h : 240;
     if (w <= 0 || h <= 0) return true;
     UBYTE pen = hwPen(s_dr, s_dg, s_db);
+    hash4(0x5EC7, ((ULONG)(UWORD)x << 16) | (UWORD)y, ((ULONG)(UWORD)w << 16) | (UWORD)h, pen);
+    if (s_skip) return true;
     s_drawn++;
     hwFill(x, y, w, 1, pen, s_behind);
     hwFill(x, y + h - 1, w, 1, pen, s_behind);
@@ -327,6 +368,8 @@ bool SDL_RenderLine(SDL_Renderer*, vfloat fx1, vfloat fy1, vfloat fx2, vfloat fy
     ensureFrame(s_target);
     int x1 = (int)fx1, y1 = (int)fy1, x2 = (int)fx2, y2 = (int)fy2;
     UBYTE pen = hwPen(s_dr, s_dg, s_db);
+    hash4(0x1111, ((ULONG)(UWORD)x1 << 16) | (UWORD)y1, ((ULONG)(UWORD)x2 << 16) | (UWORD)y2, pen);
+    if (s_skip) return true;
     s_drawn++;
     if (x1 == x2) { hwFill(x1, y1 < y2 ? y1 : y2, 1, (y1 < y2 ? y2 - y1 : y1 - y2) + 1, pen, s_behind); return true; }
     if (y1 == y2) { hwFill(x1 < x2 ? x1 : x2, y1, (x1 < x2 ? x2 - x1 : x1 - x2) + 1, 1, pen, s_behind); return true; }
@@ -346,7 +389,11 @@ bool SDL_RenderPoints(SDL_Renderer*, const SDL_FPoint* pts, int n)
 {
     if (!isScreen(s_target)) return true;
     ensureFrame(s_target);
+    hashMix(0x9017 + (ULONG)n);
+    for (int i = 0; i < n; i++) hashMix(((ULONG)(UWORD)(int)pts[i].x << 16) | (UWORD)(int)pts[i].y);
     UBYTE pen = hwPen(s_dr, s_dg, s_db);
+    hashMix(pen);
+    if (s_skip) return true;
     s_drawn++;
     for (int i = 0; i < n; i++) hwPixel((int)pts[i].x, (int)pts[i].y, pen, s_behind);
     return true;
@@ -408,8 +455,9 @@ void vvv_tower_map(const short* cells, int rows, int camera, int colour, int key
     if (!isScreen(s_target)) return;
     /* This replaces the 1,240 drawtile3 calls, NOT the game map or camera logic. Source
      * arrays are immutable until loadlevel; the key also distinguishes the two minitowers. */
-    hwTowerMap(cells, (UWORD)rows, (UWORD)camera, (UWORD)colour, (UWORD)key);
     ensureFrame(s_target);
+    needRealFrame();
+    hwTowerMap(cells, (UWORD)rows, (UWORD)camera, (UWORD)colour, (UWORD)key);
     s_behind = false;
     s_drawn++;
     /* Returning to any normal room must reload its palette/remap and pristine, even if its
@@ -418,10 +466,26 @@ void vvv_tower_map(const short* cells, int rows, int camera, int colour, int key
     s_lastRoomUsed = 0xFFFF;
 }
 
+/* map fog rectangle (Render.cpp rendermapfog, merged unexplored cells): covered.png is
+ * alternating columns of #404040 / #303030, drawn as one striped fill */
+void vvv_map_fog(int x, int y, int w, int h)
+{
+    if (!isScreen(s_target) || w <= 0 || h <= 0) return;
+    ensureFrame(s_target);
+    const UBYTE even = hwPen(0x40, 0x40, 0x40), odd = hwPen(0x30, 0x30, 0x30);
+    hash4(0xF06, ((ULONG)(UWORD)x << 16) | (UWORD)y, ((ULONG)(UWORD)w << 16) | (UWORD)h,
+        ((ULONG)even << 8) | odd);
+    if (s_skip) return;
+    s_drawn++;
+    if (s_behind) hwFill(x, y, w, h, even, s_behind);
+    else hwFillStripes(x, y, w, h, even, odd);
+}
+
 void vvv_tower_spikes(int top, int bottom)
 {
     if (!isScreen(s_target)) return;
     ensureFrame(s_target);
+    needRealFrame();
     hwTowerSpikes((WORD)top, (WORD)bottom);
 }
 
@@ -429,6 +493,7 @@ void vvv_stars(const SDL_Rect* stars, const int* speeds, int n)
 {
     if (!isScreen(s_target)) return;
     ensureFrame(s_target);
+    needRealFrame();
     const UBYTE dim = hwPen(0x22, 0x22, 0x22), bright = hwPen(0x55, 0x55, 0x55);
     WORD xs[64], ys[64];
     UBYTE pens[64];
@@ -501,12 +566,16 @@ bool vvv_text_glyphs(const UWORD* glyphs, int n, int x, int y, Uint8 r, Uint8 g,
 {
     if (!isScreen(s_target) || n <= 0) return n <= 0;
     ensureFrame(s_target);
+    if (outline) (void)hwPen(0, 0, 0); /* same slot order as textGlyphs: black first */
+    hash4(0x7E47, ((ULONG)(UWORD)x << 16) | (UWORD)y, ((ULONG)hwPen(r, g, b) << 8) | (UBYTE)outline, (ULONG)n);
+    for (int i = 0; i < n; i++) hashMix(glyphs[i]);
+    if (s_skip) return true;
     return textGlyphs(glyphs, n, x, y, r, g, b, outline);
 }
 /* the perf overlay draws on the finished frame, after the game's last render target change */
 bool vvv_overlay_text(const UWORD* glyphs, int n, int x, int y, Uint8 r, Uint8 g, Uint8 b)
 {
-    if (!hwFrameActive() || n <= 0) return false;
+    if (s_skip || !hwFrameActive() || n <= 0) return false;
     return textGlyphs(glyphs, n, x, y, r, g, b, 0);
 }
 static bool textGlyphs(const UWORD* glyphs, int n, int x, int y, Uint8 r, Uint8 g, Uint8 b, int outline)
@@ -597,6 +666,7 @@ static bool renderInts(SDL_Texture* S, const int sx, const int sy, const int sw,
 
     if (S->kind == K_FOREGROUND)
     {
+        needRealFrame();
         if (s_frameBase == HW_BASE_BLACK)
         {
             hwFrameBegin(HW_BASE_PRISTINE); /* first op of the frame targeted a non-gameplay screen */
@@ -609,6 +679,40 @@ static bool renderInts(SDL_Texture* S, const int sx, const int sy, const int sw,
     if (S->kind == K_OTHER || S->kind == K_ENTCOL || isScreen(S)) return true; /* buffers, backgrounds, shake... */
 
     if (sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return true;
+    hash4(S->id, ((ULONG)(UWORD)sx << 16) | (UWORD)sy, ((ULONG)(UWORD)dx << 16) | (UWORD)dy,
+        ((ULONG)(UWORD)dw << 16) | (UWORD)dh);
+    /* The pen is chosen once, here, and used below: skipped frames then allocate colour slots
+     * in exactly the same order as drawn frames, and the hash holds the slot, not the colour. */
+    UBYTE hpen = 0;
+    switch (S->kind)
+    {
+    case K_TILES0: case K_TILES1:
+    {
+        const unsigned char* tm = hwTileMask(S->kind == K_TILES0 ? 0 : 1);
+        int tile = (int)mulu16((UWORD)(sy >> 3), (UWORD)(S->w >> 3)) + (sx >> 3);
+        UWORD count = be16(tm + 6);
+        if (tile >= count) return true;
+        if (S->tinted) hpen = hwPen(S->cr, S->cg, S->cb);
+        else
+        {
+            UWORD rgb = be16(tm + 12 + count * 8 + tile * 2);
+            hpen = hwPen(((rgb >> 8) & 15) * 17 * S->cr / 255, ((rgb >> 4) & 15) * 17 * S->cg / 255, (rgb & 15) * 17 * S->cb / 255);
+        }
+        break;
+    }
+    case K_SPRITES: case K_FLIPSPRITES: case K_FONT:
+        hpen = hwPen(S->cr, S->cg, S->cb);
+        break;
+    case K_IMAGE:
+        if (!strncmp(S->name, "levelcomplete", 13) || !strncmp(S->name, "fliplevelcomplete", 17)) hpen = hwPen(0xAA, 0xAA, 0xFF);
+        else if (!strncmp(S->name, "gamecomplete", 12) || !strncmp(S->name, "flipgamecomplete", 16)) hpen = hwPen(0xCC, 0xCC, 0xEE);
+        else if (strncmp(S->name, "minimap", 7) && strncmp(S->name, "ending", 6)) hpen = hwPen(S->cr, S->cg, S->cb);
+        break;
+    default:
+        break;
+    }
+    hash4(hpen, (ULONG)sw, (ULONG)sh, S->ca);
+    if (s_skip) return true;
     /* nearly always 1: avoid the software divide */
     UBYTE scale = dw == sw ? 1 : (UBYTE)(dw / sw);
     if (scale < 1) scale = 1;
@@ -630,12 +734,7 @@ static bool renderInts(SDL_Texture* S, const int sx, const int sy, const int sw,
         int tile = (int)mulu16((UWORD)(sy >> 3), (UWORD)(S->w >> 3)) + (sx >> 3);
         UWORD count = be16(tm + 6);
         if (tile >= count) return true;
-        if (S->tinted) pen = hwPen(S->cr, S->cg, S->cb);
-        else
-        {
-            UWORD rgb = be16(tm + 12 + count * 8 + tile * 2);
-            pen = hwPen(((rgb >> 8) & 15) * 17 * S->cr / 255, ((rgb >> 4) & 15) * 17 * S->cg / 255, (rgb & 15) * 17 * S->cb / 255);
-        }
+        pen = hpen;
         if (!(scale == 1 && sw == 8 && sh == 8 && !(sx & 7) && !(sy & 7) &&
               hwMaskBlit(hwTileMaskW(S->kind == K_TILES0 ? 0 : 1) + tile * 16, 2, 8, 8, dx, dy, pen, s_behind)))
             hwMask(tm + 12 + tile * 8, 1, sx & 7, sy & 7, sw, sh, dx, dy, scale, pen, s_behind);
@@ -646,7 +745,7 @@ static bool renderInts(SDL_Texture* S, const int sx, const int sy, const int sw,
         const unsigned char* sp = hwSprites(S->kind == K_FLIPSPRITES);
         int frame = (int)mulu16((UWORD)(sy >> 5), (UWORD)(S->w >> 5)) + (sx >> 5);
         if (frame >= 192) return true;
-        colourOf(S, &pen);
+        pen = hpen;
         if (!(scale == 1 && sw == 32 && sh == 32 && !(sx & 31) && !(sy & 31) &&
               hwMaskBlit(sp + 12 + frame * 128, 4, 32, 32, dx, dy, pen, s_behind)))
             hwMask(sp + 12 + frame * 128, 4, sx & 31, sy & 31, sw, sh, dx, dy, scale, pen, s_behind);
@@ -656,7 +755,7 @@ static bool renderInts(SDL_Texture* S, const int sx, const int sy, const int sw,
     {
         const unsigned char* fp = hwFont();
         int glyph = (sy >> 3) * 16 + (sx >> 3);
-        colourOf(S, &pen);
+        pen = hpen;
         if (!(scale == 1 && sw == 8 && sh == 8 && !(sx & 7) && !(sy & 7) &&
               hwMaskBlit(hwFontW() + glyph * 16, 2, 8, 8, dx, dy, pen, s_behind)))
             hwMask(fp + 12 + glyph * 8, 1, sx & 7, sy & 7, sw, sh, dx, dy, scale, pen, s_behind);
@@ -681,9 +780,7 @@ static bool renderInts(SDL_Texture* S, const int sx, const int sy, const int sw,
             int frame = frames > 1 ? (sx / fw) + (sy / ih) * (S->w / fw) : 0;
             const unsigned char* fr = im + 14 + (unsigned long)frame * rowBytes * ih;
             /* banners have one baked colour; the others are tinted through the colour mod */
-            if (!strcmp(base, "levelcomplete") || !strcmp(base, "fliplevelcomplete")) pen = hwPen(0xAA, 0xAA, 0xFF);
-            else if (!strcmp(base, "gamecomplete") || !strcmp(base, "flipgamecomplete")) pen = hwPen(0xCC, 0xCC, 0xEE);
-            else colourOf(S, &pen);
+            pen = hpen;
             if (!(scale == 1 && !(sx % fw) && !(sy % ih) && sw == iw && sh == ih &&
                   hwMaskBlit(fr, rowBytes, iw, ih, dx, dy, pen, s_behind)))
                 hwMask(fr, rowBytes, sx % fw, sy % ih, sw, sh, dx, dy, scale, pen, s_behind);
@@ -712,13 +809,39 @@ SDL_Surface* SDL_RenderReadPixels(SDL_Renderer*, const SDL_Rect* rect)
 void vvv_present(void)
 {
     /* a frame that only cleared the screen still has to show black */
-    if (s_pendingClear && !hwFrameActive())
+    if (s_pendingClear && !s_frameOpen)
     {
         s_frameBase = HW_BASE_BLACK;
-        hwFrameBegin(HW_BASE_BLACK);
+        s_frameHash = 2166136261UL;
+        s_frameOpen = true;
+        s_skip = s_stableFrames >= 2;
+        if (s_skip) hwBeginPensOnly();
+        else hwFrameBegin(HW_BASE_BLACK);
         s_drawn = 0;
         s_pendingClear = false;
     }
+    hashMix(s_warpRequest);
+    const bool same = s_frameHash == s_lastHash;
+    s_lastHash = s_frameHash;
+    s_frameOpen = false;
+    if (s_skip)
+    {
+        s_skip = false;
+        if (!same)
+        {
+            /* changed: keep the current picture and palette, draw the next frame in full */
+            s_stableFrames = 0;
+            hwPresentNothing();
+            s_warpRequest = 0;
+            return;
+        }
+        vvvPresentSkipped();
+        hwPresentUnchanged();
+        s_warpRequest = 0;
+        return;
+    }
+    if (s_frameBase == HW_BASE_BLACK && same) { if (s_stableFrames < 255) s_stableFrames++; }
+    else s_stableFrames = 0;
     { static unsigned n; if (n < 3 || (n % 20) == 0) DBG("vvv: present#%ld drawn=%ld base=%ld behind=%ld\n", (long)n, (long)s_drawn, (long)s_frameBase, (long)s_behind); n++; }
     vvvPresent();
     s_warpRequest = 0; /* next gameplay frame must opt in; menus do not bake a background */

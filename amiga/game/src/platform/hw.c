@@ -371,6 +371,28 @@ static UWORD warpColour(UWORD slot) {
 	return ((slot + s_warpPhase) & 3) < 2 ? 0x111 : bright[s_warpColour];
 }
 
+/* Start of a frame that will not be drawn (static-frame skipping): only the per-frame colour
+ * state is reset, so hwPen() hands out the same slots as when the pages were drawn. */
+void hwBeginPensOnly(void) {
+	s_nDyn = 0;
+	s_dim = 0;
+}
+
+/* A skipped frame that turned out to differ: keep showing the current page with its palette
+ * (the colour slots of the new frame may not match it) and only keep the frame pacing. */
+void hwPresentNothing(void) {
+	ULONG w0 = hwRasterStamp();
+	vPortWaitForEnd(s_vport);
+	g_hwWaitLines = hwRasterDelta(w0);
+}
+
+/* Flip without drawing a new frame: both pages already hold the same image (see the
+ * static-frame skipping in sdl_amiga.cpp). Palette and dirty bookkeeping stay as they were. */
+void hwPresentUnchanged(void) {
+	s_frameActive = 1;
+	hwFramePresent();
+}
+
 void hwFramePresent(void) {
 	if(!s_frameActive) {
 		return;
@@ -575,6 +597,45 @@ void hwFill(WORD x, WORD y, WORD w, WORD h, UBYTE pen, UBYTE behind) {
 	PROF_ADD(2);
 }
 
+/* Rectangle in a 1-pixel vertical stripe pattern: even bitmap columns penEven, odd ones penOdd
+ * (the map's "covered" fog). One blit per plane: D = A ? B : C, with the edge masks on A and the
+ * stripe word in B's data register. Not for "behind" drawing (the map has no tile layer). */
+void hwFillStripes(WORD x, WORD y, WORD w, WORD h, UBYTE penEven, UBYTE penOdd) {
+	if(!s_frameActive) {
+		return;
+	}
+	PROF_T0();
+	++g_hwProfN[0];
+	WORD x1 = x + w, y1 = y + h;
+	if(x < 0) x = 0;
+	if(y < 0) y = 0;
+	if(x1 > GAME_W) x1 = GAME_W;
+	if(y1 > GAME_H) y1 = GAME_H;
+	if(x1 <= x || y1 <= y) {
+		return;
+	}
+	WORD bx0 = x + MARGIN, by0 = y + 8, bx1 = x1 + MARGIN, by1 = y1 + 8;
+	addDirty(bx0, by0, bx1, by1);
+	UWORD xw0 = bx0 >> 4, xw1 = (bx1 - 1) >> 4, words = xw1 - xw0 + 1;
+	UWORD first = 0xFFFF >> (bx0 & 15);
+	UWORD last = (UWORD)(0xFFFF << (16 - (bx1 - xw1 * 16)));
+	ULONG offs = ROW(by0) + xw0 * 2;
+	for(UBYTE p = 0; p < BPP; ++p) {
+		UWORD pattern = (((penEven >> p) & 1) ? 0xAAAA : 0) | (((penOdd >> p) & 1) ? 0x5555 : 0);
+		blitWait();
+		g_pCustom->bltcon0 = USEC | USED | 0xCA;
+		g_pCustom->bltcon1 = 0;
+		g_pCustom->bltafwm = first;
+		g_pCustom->bltalwm = last;
+		g_pCustom->bltadat = 0xFFFF;
+		g_pCustom->bltbdat = pattern;
+		g_pCustom->bltcmod = g_pCustom->bltdmod = STRIDE - 2 * words;
+		g_pCustom->bltcpt = g_pCustom->bltdpt = s_page->bm->Planes[p] + offs;
+		g_pCustom->bltsize = ((UWORD)(by1 - by0) << 6) | words;
+	}
+	PROF_ADD(2);
+}
+
 void hwPixel(WORD x, WORD y, UBYTE pen, UBYTE behind) {
 	hwFill(x, y, 1, 1, pen, behind);
 }
@@ -686,31 +747,81 @@ UBYTE hwMaskBlit(const UBYTE *mask, UWORD rowBytes, UWORD w, UWORD h, WORD dx, W
 }
 
 void hwPlanar(const UBYTE *pixels, UWORD w, UWORD h, WORD dx, WORD dy) {
-	/* rows: plane 0..3, each w/8 bytes (rows padded to 16 px). Colours = palette entries 0-15. */
+	/* rows: plane 0..3, each rowBytes (rows padded to 16 px). Colours = palette entries 0-15.
+	 * Only byte-aligned, fully visible columns are drawn (the minimap is placed on 8). */
 	if(!s_frameActive) {
 		return;
 	}
-	UWORD rowBytes = ((w + 15) & ~15) >> 3;
-	addDirty(dx + MARGIN, dy + 8, dx + MARGIN + w, dy + 8 + h);
+	PROF_T0();
+	const UWORD rowBytes = ((w + 15) & ~15) >> 3;
+	WORD destPix = dx + MARGIN;
+	if(destPix & 7) {
+		return;
+	}
+	/* visible byte columns [c0, c1) of the source */
+	WORD c0 = destPix < 0 ? (WORD)((-destPix) >> 3) : 0;
+	WORD c1 = (WORD)rowBytes;
+	if(destPix + c1 * 8 > WIDTH) {
+		c1 = (WORD)((WIDTH - destPix) >> 3);
+	}
+	if(c1 <= c0) {
+		return;
+	}
+	const UWORD cols = (UWORD)(c1 - c0);
+	addDirty(destPix + c0 * 8, dy + 8, destPix + c1 * 8, dy + 8 + h);
+	if(c0 == 0 && cols == rowBytes && dy >= 0 && dy + (WORD)h <= GAME_H && h <= 1024 &&
+		s_images[2].data && pixels >= s_images[2].data && pixels < s_images[2].data + s_images[2].size) {
+		/* (the minimap asset, loaded into chip RAM) */
+		/* blitter: D = A ? B : C, A = constant 1 with the edge masks, B = the source plane shifted
+		 * into place, C = destination (keeps the pixels left/right of the image) */
+		const UWORD xw0 = (UWORD)destPix >> 4, xw1 = (UWORD)(destPix + w - 1) >> 4;
+		const UWORD words = xw1 - xw0 + 1, sh = (UWORD)destPix & 15;
+		const UWORD first = 0xFFFF >> sh;
+		const UWORD last = (UWORD)(0xFFFF << (15 - ((destPix + w - 1) & 15)));
+		UBYTE *dst = s_page->bm->Planes[0] + ROW(dy + 8) + xw0 * 2;
+		for(UBYTE p = 0; p < BPP; ++p, dst += PLANE_ROW) {
+			blitWait();
+			g_pCustom->bltafwm = first;
+			g_pCustom->bltalwm = words == 1 ? (UWORD)(first & last) : last;
+			g_pCustom->bltadat = 0xFFFF;
+			g_pCustom->bltcmod = g_pCustom->bltdmod = STRIDE - 2 * words;
+			if(p < 4) {
+				g_pCustom->bltcon0 = USEB | USEC | USED | 0xCA;
+				g_pCustom->bltcon1 = (UWORD)(sh << 12);
+				g_pCustom->bltbmod = (WORD)(rowBytes * 4) - (WORD)(2 * words);
+				g_pCustom->bltbpt = (UBYTE *)pixels + p * rowBytes;
+			}
+			else {
+				/* plane 4 = 0: room-palette half */
+				g_pCustom->bltcon0 = USEC | USED | 0x0A;
+				g_pCustom->bltcon1 = 0;
+			}
+			g_pCustom->bltcpt = g_pCustom->bltdpt = dst;
+			g_pCustom->bltsize = (h << 6) | words;
+		}
+		PROF_ADD(5);
+		return;
+	}
 	blitWait();
 	for(UWORD row = 0; row < h; ++row) {
 		WORD y = dy + (WORD)row;
 		if(y < 0 || y >= GAME_H) {
 			continue;
 		}
-		const UBYTE *src = pixels + (ULONG)row * rowBytes * 4;
-		for(UWORD bxs = 0; bxs < rowBytes; ++bxs) {
-			WORD destPix = dx + MARGIN + bxs * 8;
-			if(destPix < 0 || destPix + 8 > WIDTH || (destPix & 7)) {
-				continue; /* only byte-aligned images are supported (the minimap is placed on 8) */
+		const UBYTE *src = pixels + (ULONG)row * (rowBytes * 4) + c0;
+		UBYTE *d = s_page->bm->Planes[0] + ROW(y + 8) + ((destPix >> 3) + c0);
+		for(UBYTE p = 0; p < 4; ++p, src += rowBytes, d += PLANE_ROW) {
+			const UBYTE *ss = src;
+			UBYTE *dd = d;
+			for(UWORD c = cols; c; --c) {
+				*dd++ = *ss++;
 			}
-			UBYTE *drow = s_page->bm->Planes[0] + ROW(y + 8) + (destPix >> 3);
-			for(UBYTE p = 0; p < 4; ++p) {
-				drow[(UWORD)p * PLANE_ROW] = src[(UWORD)p * rowBytes + bxs];
-			}
-			drow[4 * PLANE_ROW] = 0;
+		}
+		for(UWORD c = cols; c; --c) {
+			*d++ = 0; /* plane 4: room-palette half */
 		}
 	}
+	PROF_ADD(5);
 }
 
 /* ------------------------------------------------------------------ room graphics / pristine */
@@ -1034,8 +1145,9 @@ UBYTE hwCreate(void) {
 			"data/minimap.bin", "data/elephant.bin", "data/gamecomplete.bin",
 			"data/fliplevelcomplete.bin", "data/flipgamecomplete.bin", "data/ending.bin"};
 		for(UBYTE i = 0; i < 8; ++i) {
-			/* minimap/ending are planar (CPU path, any RAM); masks in chip for a later blitter path */
-			if(!loadAsset(&s_images[i], files[i], (i == 2 || i == 7) ? MEMF_ANY : MEMF_CHIP)) {
+			/* the ending is planar and only drawn by the CPU (any RAM); the minimap (21 KB) is in
+			 * chip for the blitter, like the masks */
+			if(!loadAsset(&s_images[i], files[i], i == 7 ? MEMF_ANY : MEMF_CHIP)) {
 				s_images[i].data = 0;
 			}
 		}

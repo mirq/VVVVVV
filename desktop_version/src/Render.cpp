@@ -2886,6 +2886,60 @@ static void rendermap(void)
     graphics.drawimage(IMAGE_MINIMAP, 40, 21, false);
 }
 
+#ifdef VVV_AMIGA
+/* Amiga port: unexplored cells merged into rectangles (vertical runs of identical horizontal
+ * runs), each drawn as one striped blit instead of up to 400 covered.png images. */
+extern "C" void vvv_map_fog(int x, int y, int w, int h);
+static void rendermapfog(void)
+{
+    const MapRenderData data = map.get_render_data();
+    const int cw = 12 * data.zoom, ch = 9 * data.zoom;
+    enum { MAX_RUNS = 32 };
+    struct Run { short i0, i1, j0; };
+    Run open[MAX_RUNS], cur[MAX_RUNS], next[MAX_RUNS];
+    int nopen = 0;
+    const int jend = data.starty + data.height;
+    for (int j = data.starty; j <= jend; j++)
+    {
+        int ncur = 0;
+        if (j < jend)
+        {
+            for (int i = data.startx; i < data.startx + data.width; )
+            {
+                if (map.isexplored(i, j)) { i++; continue; }
+                int i1 = i + 1;
+                while (i1 < data.startx + data.width && !map.isexplored(i1, j)) i1++;
+                if (ncur < MAX_RUNS) { cur[ncur].i0 = (short)i; cur[ncur].i1 = (short)i1; cur[ncur].j0 = (short)j; ncur++; }
+                i = i1;
+            }
+        }
+        /* open rectangles continue when this row has the identical run; others end here */
+        int nnext = 0;
+        for (int k = 0; k < nopen; k++)
+        {
+            bool cont = false;
+            for (int c = 0; c < ncur; c++)
+            {
+                if (cur[c].i0 == open[k].i0 && cur[c].i1 == open[k].i1)
+                {
+                    cur[c].j0 = open[k].j0;
+                    cont = true;
+                    break;
+                }
+            }
+            if (!cont)
+            {
+                vvv_map_fog(data.xoff + 40 + (open[k].i0 - data.startx) * cw,
+                    data.yoff + 21 + (open[k].j0 - data.starty) * ch,
+                    (open[k].i1 - open[k].i0) * cw, (j - open[k].j0) * ch);
+            }
+        }
+        for (int c = 0; c < ncur; c++) next[nnext++] = cur[c];
+        for (int k = 0; k < nnext; k++) open[k] = next[k];
+        nopen = nnext;
+    }
+}
+#else
 static void rendermapfog(void)
 {
     const MapRenderData data = map.get_render_data();
@@ -2908,6 +2962,7 @@ static void rendermapfog(void)
         }
     }
 }
+#endif
 
 static void rendermaplegend(void)
 {

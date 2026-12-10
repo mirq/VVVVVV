@@ -43,12 +43,20 @@ void hwFrameBegin(UBYTE base);
 UBYTE hwFrameActive(void);
 void hwWaitFrame(void); /* wait for the next vertical blank */
 void hwFramePresent(void);
+/* flip to the other page without drawing (both pages hold the same image) */
+void hwPresentUnchanged(void);
+/* no flip, no palette change: just wait for the end of the frame */
+void hwPresentNothing(void);
+/* reset the per-frame colour slots/dim without touching the page (skipped frames) */
+void hwBeginPensOnly(void);
 void hwDim(UBYTE amount); /* 0..255: whole-screen fade towards black (palette scaling) */
 
 /* Colours: returns a pen (palette index) for an RGB (8-bit channels). Valid for this frame only. */
 UBYTE hwPen(UBYTE r, UBYTE g, UBYTE b);
 
 /* Primitives. `behind` = draw only where the tile layer is transparent. */
+/* two-colour vertical stripes (even/odd columns), map fog; never behind the tile layer */
+void hwFillStripes(WORD x, WORD y, WORD w, WORD h, UBYTE penEven, UBYTE penOdd);
 void hwFill(WORD x, WORD y, WORD w, WORD h, UBYTE pen, UBYTE behind);
 void hwPixel(WORD x, WORD y, UBYTE pen, UBYTE behind);
 /* n 2x2 stars at game coordinates, restored automatically at the next frame start */

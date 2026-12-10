@@ -160,8 +160,13 @@ Changes so far (all host replays still identical tick by tick, 25/25):
 
 ### Phase 4 — Story and UI
 - [x] Scripts and cutscenes (intro), text boxes, outlined room names, quick/tele saves.
-- [~] Map screen renders frame/tabs but unexplored cells are plain black (no 'covered'
-      pattern) and one map frame costs ~41,000 raster lines: needs static-frame caching.
+- [x] Map screen: striped 'covered' fog as merged rectangles (one blit per plane each),
+      minimap by blitter from chip RAM, static-frame skipping for black-base screens (frames
+      hashed; after two identical frames only the flip is done). A changed map frame went from
+      ~47,000 to ~3,100-10,600 raster lines; unchanged frames cost nothing
+      (`amiga/doc/screens/map-fog.png`).
+- [ ] Input: a key tap shorter than one (slow) frame is lost; latch presses from ACE's key
+      interrupt if this shows up on real hardware.
 - [ ] Teleporter screen check.
 
 ### Phase 5 — Special zones
@@ -223,6 +228,7 @@ plays effects only. Hand-made MODs can replace streaming later.
 | 2026-12-10 | Room draw 2549 -> 1449 lines | lead | FS-UAE A500 status line `DRAW 1449 L`, picture identical |
 | 2026-12-10 | Phase 3 full-game link started; agent moved from venice (out of credits) to anthropic/claude-sonnet-5, same session | amiga-mid-dev | partial platform layer in tree (amiga/game/src/platform) |
 | 2026-12-10 | Phase 3: full game boots on the A500 (agent's platform layer finished by lead after the agent's providers failed); overlay timing; KPrintF serial logging removed from release paths | amiga-mid-dev (venice, then failed on anthropic and default provider), lead | FS-UAE screenshots `game-*.png`; timings table above |
+| 2026-12-10 | Map screen speed + fog pattern, static-frame skipping | lead | FS-UAE: title, menu, gameplay, map open/close OK; overlay R 47,204 -> 3,141 |
 | 2026-12-10 | Tower + warp rendering | amiga-code-expert-astra (stopped at its usage limit before reporting; work verified by lead) | lead: build OK, host replays 25/25, FS-UAE tower + normal room screenshots |
 | 2026-12-10 | Tower logic speed-ups | lead | profiler 1,584k -> 522k; overlay L 6818 -> 1458 |
 | 2026-12-10 | Audio verified (stream running in game), resume/volume fixes, -O2 for hot logic files (+5-8%, exe 639 KB) | lead | overlay MUS1; profiler platforms 580M->534M cycles |

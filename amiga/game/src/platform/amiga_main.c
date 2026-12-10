@@ -169,6 +169,15 @@ static void drawOverlay(void) {
 #endif
 }
 
+/* called from vvv_present() (C++) for a frame that was not drawn (static-frame skipping): keep the
+ * overlay's colour slots allocated so its text keeps its colour on the reused pages */
+void vvvPresentSkipped(void) {
+	if(s_overlay) {
+		(void)hwPen(0, 0, 0);
+		(void)hwPen(255, 255, 0);
+	}
+}
+
 /* called from vvv_present() (C++): last chance to draw on the finished frame, then flip */
 extern ULONG g_hwProf[6]; extern UWORD g_hwProfN[3]; extern ULONG g_mallocCount, g_freeCount;
 void vvvPresent(void) {
