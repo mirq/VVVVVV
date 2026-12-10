@@ -63,14 +63,19 @@ because the same code also runs on little-endian Linux.
 ### Phase 0 — Measurements and decisions
 - [x] Obtain `data.zip` (Make and Play edition, 2026-04 release) into `~/vvvvvv-data`.
 - [x] Confirm the C++ toolchain route (Bartman g++ freestanding, no libgcc).
-- [ ] Count colours per room after 12-bit rounding; finalise palette slot table.
+- [x] Colours per room after 12-bit rounding (`amiga/tools/gfx/colour_report.txt`): 424 of 426
+      maps fit black + 15 colours (average 4.1, Space Station max 9). Exceptions: secret-lab
+      rooms 337/338 (Anomaly, Purest Unobtainium) need 29. Decision (lead): reduce those two
+      rooms to 15 colours room-locally (two shades per hue family), keeping the 16+16 split.
 - [ ] Reference traces from the host float build (replaces desktop SDL build traces).
 
 ### Phase 1 — Host asset pipeline
 - [x] Room tile arrays to `rooms.pak` (RLE + copy-up, 1,094,400 -> 95,229 bytes) with
       rewritten level sources; verified against the originals (`run_check.sh`).
-- [ ] Graphics: tiles/tiles2/tiles3 to planar with per-room palettes; sprites/flipsprites to
-      1bpp masks; font to 1bpp glyphs; teleporter, minimap, endings.
+- [x] Graphics: tiles/tiles2/tiles3 to 4-plane tiles + opacity masks with per-room palettes
+      (`roomgfx.pak`, `tilesN.bin`), sprites/flipsprites to 1bpp masks, font to 1bpp
+      (`amiga/tools/gfx`, formats in `FORMATS.md`).
+- [ ] Teleporter, minimap, ending images; the 15-colour reduction for rooms 337/338.
 - [x] Sound effects to ptplayer .sfx v2 (`amiga/tools/audio/make_sfx.py`): 28 effects,
       11025 Hz (8000 Hz for 4 long jingles), 162,454 bytes chip total.
 - [x] Music converter (`amiga/tools/audio/make_music.py`): 16 tracks to streamable 8-bit
@@ -89,7 +94,10 @@ because the same code also runs on little-endian Linux.
       (bss currently ~2 MB from the custom-level stub); save round-trip test.
 
 ### Phase 3 — First playable on the Amiga
-- [ ] ACE skeleton (CMake, Bartman, 68000), view, palettes, file loading.
+- [x] ACE skeleton (CMake, Bartman, 68000), view, palettes, file loading: room browser
+      `amiga/game` matches reference renders (screens in `amiga/doc/screens`).
+- [ ] Room draw speed: currently 2549 raster lines (~160 ms) per full room; target < 1 frame
+      per page using blitter or unrolled CPU copies.
 - [ ] Retained-mode renderer: tiles, mono-bob sprites, text, dirty-rect restore.
 - [ ] Input (joystick + keyboard), 25 Hz tick, room transitions, death/respawn.
 - [ ] Exit: Space Station 1 playable in FS-UAE at steady 25 Hz.
@@ -136,5 +144,6 @@ plays effects only. Hand-made MODs can replace streaming later.
 | 2026-12-10 | `extract_rooms.py`, `roompack.c`, verification harness | lead | `PASS: 746014 dump lines identical`, all 426 entries requested |
 | 2026-12-10 | `make_music.py` music converter; music streaming decision | lead | 16 `.v6m` files, 19,900,672 bytes, header `V6MU 0001 1f40` (v1, 8000 Hz) |
 | 2026-12-10 | Phase 2 compat layer + host build (commit 09c154c9) | amiga-mid-dev (Sonnet 5.5 via venice; first attempt on the default provider failed with ECONNREFUSED) | lead re-ran: both builds OK, `cmp` traces IDENTICAL, m68k check 769177 text / no soft-float |
+| 2026-12-10 | Gfx converters, colour report, ACE room browser (commit 6e1384bb) | amiga-code-expert-astra (stopped at its usage limit before writing its README) | lead rebuilt with Bartman 68000 (exe 39 KB), booted in FS-UAE: Space Station room identical to reference |
 | 2026-12-10 | Paula audio driver (compile-only) | lead | Bartman -Wall -Wextra clean; .text 0x8ae bytes |
 | 2026-12-10 | `make_sfx.py` sound effect converter | lead | manifest: 28 files, 162,454 bytes; `00.sfx` header = v2, 517 words, 11025 Hz, raw, first word 0 |
