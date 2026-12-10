@@ -70,6 +70,8 @@ UBYTE hwTowerActive(void);
 UBYTE hwNameColour(UBYTE on, UBYTE r, UBYTE g, UBYTE b);
 /* outlined text in one blit per plane (text pen + black outline); 0 = off the bitmap */
 UBYTE hwMask2Blit(const UBYTE *text, const UBYTE *outline, UWORD rowBytes, UWORD w, UWORD h, WORD dx, WORD dy, UBYTE pen);
+/* final stretch colour step 0-5 (Map::final_mapcol): swaps the room palette */
+void hwFinalColour(UBYTE col);
 void hwBackdrop(UBYTE r, UBYTE g, UBYTE b);
 void hwFillStripes(WORD x, WORD y, WORD w, WORD h, UBYTE penEven, UBYTE penOdd);
 void hwFill(WORD x, WORD y, WORD w, WORD h, UBYTE pen, UBYTE behind);

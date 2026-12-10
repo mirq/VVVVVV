@@ -32,7 +32,7 @@ add_custom_command(
           --src "${REPO_ROOT}/desktop_version/src" --out "${LEVEL_DIR}"
   DEPENDS "${TOOLS}/levels/extract_rooms.py" ${LEVEL_SOURCES}
   VERBATIM)
-set(GFX_OUTPUTS "${DATA_DIR}/rooms.pak" "${DATA_DIR}/roomgfx.pak"
+set(GFX_OUTPUTS "${DATA_DIR}/rooms.pak" "${DATA_DIR}/roomgfx.pak" "${DATA_DIR}/finalpal.bin"
   "${DATA_DIR}/tiles0.bin" "${DATA_DIR}/tiles1.bin" "${DATA_DIR}/tiles2.bin"
   "${DATA_DIR}/tower.bin"
   "${DATA_DIR}/sprites.bin" "${DATA_DIR}/flipsprites.bin" "${DATA_DIR}/font.bin"

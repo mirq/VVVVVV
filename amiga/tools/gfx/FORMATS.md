@@ -97,8 +97,9 @@ uses the supplemental V6TW asset below for a shared, cycling palette. It must
 not call `roompack_get()` for tower maps; use `roompack_load()` with their
 actual 4,000/4,000/4,800/28,000 lengths.
 
-Finalclass is **raw, unshifted** artwork: `Map::changefinalcol/finalat` is not
-simulated. One-way recolouring, animated backgrounds, conditional names and
+Finalclass is **raw, unshifted** artwork. The final stretch's `Map::finalat` colour steps
+are a palette swap at runtime: `finalpal.bin` (V6FP: u16 version 1, u16 count, then per room
+u16 room id + 5 x 16 u16 palettes for final_mapcol 1..5, slot order as the V6RG palette). One-way recolouring, animated backgrounds, conditional names and
 entity/platform tile changes also remain gameplay-renderer work.
 
 ## `tower.bin` — V6TW

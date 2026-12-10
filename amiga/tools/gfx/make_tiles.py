@@ -72,6 +72,30 @@ def tower_asset(tiles):
             b"".join(encode_tile(tile, base) for tile in tiles[:30]))
 
 
+def final_palettes(values, ts, tiles, palette, remap):
+    """Palettes (16 OCS words each) for final_mapcol 1..5: each slot's colour replaced by the
+    colour the shifted tile (t - 3k, tiles >= 80 except the animated 740) has at the same
+    pixels. Fails if a colour does not map consistently (then the palette swap would be wrong)."""
+    result = []
+    used = {t for t in values if t > 0}
+    for k in range(1, 6):
+        cmap = {}
+        for t in used:
+            t2 = t - 3 * k if t >= 80 and t != 740 else t
+            for pa, pb in zip(tiles[ts][t].getdata(), tiles[ts][t2].getdata()):
+                if (pa[3] == 255) != (pb[3] == 255):
+                    raise ValueError(f"final tile {t} -> {t2}: shapes differ")
+                if pa[3] == 255:
+                    ca, cb = ocs(pa), ocs(pb)
+                    if remap:
+                        ca = remap.get(ca, ca)
+                    if cmap.setdefault(ca, cb) != cb:
+                        raise ValueError(f"final colour step {k}: colour {ca:03x} maps twice")
+        pal = [cmap.get(c, c) if c else 0 for c in palette]
+        result.append(pal + [0] * (16 - len(pal)))
+    return result
+
+
 def convert(levels, data, out):
     rooms, meta, tiles = read_rooms(levels / "rooms.pak"), room_metadata(levels), tile_images(data)
     palettes = [sorted(room_colours(v, m, tiles) - {0}) for v, m in zip(rooms, meta)]
@@ -79,6 +103,7 @@ def convert(levels, data, out):
     variants = [[bytes(40)] for _ in range(3)]
     lookup = [{bytes(40): 0} for _ in range(3)]
     records = []
+    finals = []  # (room id, palettes for final_mapcol 1..5): the final stretch colour cycling
     reduced_ids = []
     pairs_total = 0
     for values, info, colours in zip(rooms, meta, palettes):
@@ -93,6 +118,8 @@ def convert(levels, data, out):
             palette = [0] + colours
         pairs = []
         ts = info["tileset"]
+        if info["area"] == "final" or info["area"] == 4:
+            finals.append((info["id"], final_palettes(values, ts, tiles, palette, remap)))
         for tile in sorted(used_tiles(values, info)):
             blob = encode_tile(tiles[ts][tile], palette, remap)
             if blob not in lookup[ts]:
@@ -120,6 +147,16 @@ def convert(levels, data, out):
     for ts, blobs in enumerate(variants):
         (out / f"tiles{ts}.bin").write_bytes(struct.pack(">4sHH", b"V6TL", 1, len(blobs)) + b"".join(blobs))
     (out / "tower.bin").write_bytes(tower_asset(tiles[2]))
+    # finalpal.bin (V6FP): Map::finalat() shifts every tile >= 80 by -3 per colour step, and the
+    # shifted tiles are the same artwork recoloured, so the Amiga keeps the unshifted tiles and
+    # swaps the room palette instead
+    fp = bytearray(struct.pack(">4sHH", b"V6FP", 1, len(finals)))
+    for room_id, pals in finals:
+        fp += struct.pack(">H", room_id)
+        for pal in pals:
+            fp += struct.pack(">16H", *pal)
+    (out / "finalpal.bin").write_bytes(bytes(fp))
+    print(f"finalpal.bin: {len(finals)} final-level rooms x 5 colour steps, {len(fp)} bytes")
     if (levels / "rooms.pak").resolve() != (out / "rooms.pak").resolve():
         shutil.copyfile(levels / "rooms.pak", out / "rooms.pak")
     (out / "rooms-meta.json").write_text(json.dumps(meta, indent=1) + "\n")

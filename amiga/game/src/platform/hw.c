@@ -74,7 +74,9 @@ static UBYTE *s_tmask; /* 1 plane, HEIGHT rows x PLANE_ROW bytes, chip */
 static Page s_pages[2];
 static Page *s_page;   /* page being drawn this frame */
 static UBYTE s_frameActive, s_gen = 1;
-static Asset s_gfx, s_tiles[3], s_tmasks[3], s_sprites[2], s_font, s_images[10], s_tower;
+static Asset s_gfx, s_tiles[3], s_tmasks[3], s_sprites[2], s_font, s_images[10], s_tower, s_finalPal;
+/* final stretch colour step wanted (Map::final_mapcol, 0 = the room's own colours) */
+static UBYTE s_finalCol;
 static const char *const s_imageNames[10] = {"teleporter", "levelcomplete", "minimap", "elephant",
 	"gamecomplete", "fliplevelcomplete", "flipgamecomplete", "ending", "", ""};
 static UBYTE *s_fontW, *s_tileW[2]; /* chip, word-expanded masks */
@@ -1085,6 +1087,7 @@ void hwPlanar(const UBYTE *pixels, UWORD w, UWORD h, WORD dx, WORD dy) {
 
 UWORD hwRoomId(void) { return s_roomId; }
 
+static void applyFinalColour(void);
 void hwSetRoom(UWORD id) {
 	s_roomId = id;
 	s_record = s_gfx.data + be32(s_gfx.data + 8 + (ULONG)id * 4);
@@ -1100,6 +1103,37 @@ void hwSetRoom(UWORD id) {
 	for(UBYTE i = 0; i < 16; ++i) {
 		s_roomPal[i] = be16(s_record + 12 + i * 2);
 	}
+	applyFinalColour();
+}
+
+/* Final stretch: the room's palette for colour step s_finalCol from finalpal.bin (V6FP), or the
+ * room's own colours. The tiles stay the unshifted ones (Map::finalat is a pure recolouring). */
+static void applyFinalColour(void) {
+	if(!s_record) {
+		return;
+	}
+	const UBYTE *pal = s_record + 12;
+	if(s_finalCol && s_finalPal.data) {
+		const UBYTE *p = s_finalPal.data + 8;
+		const UWORD count = be16(s_finalPal.data + 6);
+		for(UWORD i = 0; i < count; ++i, p += 2 + 5 * 32) {
+			if(be16(p) == s_roomId) {
+				pal = p + 2 + (ULONG)(s_finalCol - 1) * 32;
+				break;
+			}
+		}
+	}
+	for(UBYTE i = 0; i < 16; ++i) {
+		s_roomPal[i] = be16(pal + i * 2);
+	}
+}
+void hwFinalColour(UBYTE col) {
+	if(col > 5) col = 0;
+	if(col == s_finalCol) {
+		return;
+	}
+	s_finalCol = col;
+	applyFinalColour();
 }
 
 #define TB(p, r) "move.b (%0)+," #r "*240+" #p "*48(%1)\n\t"
@@ -1438,6 +1472,9 @@ UBYTE hwCreate(void) {
 			}
 		}
 	}
+	if(!loadAsset(&s_finalPal, "data/finalpal.bin", MEMF_ANY)) {
+		s_finalPal.data = 0; /* final stretch keeps the room colours */
+	}
 	/* optional V6IM images (missing ones are simply not drawn) */
 	{
 		static const char *const files[8] = {"data/teleporter.bin", "data/levelcomplete.bin",
@@ -1560,6 +1597,7 @@ void hwDestroy(void) {
 	if(s_tileW[0]) memFree(s_tileW[0], 1200 * 16);
 	if(s_tileW[1]) memFree(s_tileW[1], 1200 * 16);
 	freeAsset(&s_font);
+	if(s_finalPal.data) freeAsset(&s_finalPal);
 	freeAsset(&s_sprites[0]);
 	freeAsset(&s_sprites[1]);
 	for(UBYTE i = 0; i < 3; ++i) {

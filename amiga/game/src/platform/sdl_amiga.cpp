@@ -1152,6 +1152,7 @@ void vvv_roomname_end(void)
 }
 
 void vvv_set_flipmode(int on) { s_flip = on != 0; }
+void vvv_final_colour(int col) { hwFinalColour((UBYTE)col); }
 
 bool vvv_tile_run(SDL_Texture* S, int t, int x, int y, int n)
 {

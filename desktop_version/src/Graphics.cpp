@@ -1269,6 +1269,7 @@ extern "C" bool vvv_tile_run(SDL_Texture* texture, int t, int x, int y, int n);
 extern "C" bool vvv_lab_box(int x, int y, int w, int h, int r, int g, int b);
 extern "C" int vvv_roomname_begin(const char* name, int y, int r, int g, int b, int translucent);
 extern "C" void vvv_roomname_end(void);
+extern "C" void vvv_final_colour(int col);
 extern "C" bool vvv_grid_tile_col(SDL_Texture* texture, int t, int x, int y, int w, int h, int r, int g, int b, int a, int scalex, int scaley);
 #endif
 
@@ -2981,6 +2982,11 @@ void Graphics::drawmap(void)
 
 void Graphics::drawfinalmap(void)
 {
+#ifdef VVV_AMIGA
+    /* the colour steps of the final stretch are a palette swap (finalpal.bin), the tiles are
+     * staged unshifted so that the tile layer does not change */
+    vvv_final_colour(map.final_colormode ? map.final_mapcol : 0);
+#endif
     if (!foregrounddrawn)
     {
         SDL_Texture* target = SDL_GetRenderTarget(gameScreen.m_renderer);
@@ -3000,7 +3006,14 @@ void Graphics::drawfinalmap(void)
             for (int j = 0; j < 30; j++) {
                 for (int i = 0; i < 40; i++) {
                     if ((map.contents[TILE_IDX(i, j)]) > 0)
+#ifdef VVV_AMIGA
+                    {
+                        (void) map.finalat(i, j); /* same random numbers drawn (tile 740) */
+                        drawtile2(i * 8, j * 8, map.contents[TILE_IDX(i, j)]);
+                    }
+#else
                         drawtile2(i * 8, j * 8, map.finalat(i, j));
+#endif
                 }
             }
         }

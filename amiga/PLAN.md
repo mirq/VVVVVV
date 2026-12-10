@@ -241,7 +241,13 @@ Speed round 3 (2026-12-10, measured on the emulated A500 with the overlay's own 
 - [x] Credits pages (`credits.png`). The font is now the game's own fonts/font.png (352 glyphs:
       0x00-0x7F, 0xA0-0x17F) instead of data.zip's ASCII-only graphics/font.png: 'Pålsson'
       and other accented names were blank.
-- [ ] Final level colour cycling, intermission 2: not yet played through.
+- [x] Intermission 2 (mode 16): Vitellary dialogue and rooms (`intermission2.png`).
+- [x] Final stretch colour cycling: Map::finalat() shifts tiles >= 80 by -3 per colour step,
+      and every shifted tile is the same artwork recoloured (checked: 55 rooms x 5 steps, no
+      inconsistency), so the Amiga stages the unshifted tiles and swaps the room palette from
+      finalpal.bin (V6FP, 8.9 KB); finalat() is still called so the random numbers match.
+      debugstart.txt "mode 8 fcol" shows it (`final-colours.png`). Not yet seen: background 6
+      of the final stretch and the animated tile 740 (shown unanimated).
 - [x] Flip mode: the display is flipped by the copper (pages shown bottom-up with a negative
       modulo, no drawing cost); text and text-box portraits are drawn mirrored, print_wrap
       stacks lines upwards as the original. Room, player, text, map screen and intermission

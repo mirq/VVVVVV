@@ -167,6 +167,7 @@ void hwFill(WORD x, WORD y, WORD w, WORD h, UBYTE pen, UBYTE behind) {
 }
 void hwPixel(WORD x, WORD y, UBYTE pen, UBYTE behind) { (void)x; (void)y; (void)pen; (void)behind; }
 void hwBlitIdle(void) {}
+void hwFinalColour(UBYTE col) { (void)col; }
 UBYTE hwMask2Blit(const UBYTE *t, const UBYTE *o, UWORD rb, UWORD w, UWORD h, WORD dx, WORD dy, UBYTE pen) { (void)t; (void)o; (void)rb; (void)w; (void)h; (void)dx; (void)dy; (void)pen; return 1; }
 void hwDrawToPristine(UBYTE on) { (void)on; }
 static UBYTE s_benchGen = 1;

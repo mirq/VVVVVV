@@ -615,6 +615,13 @@ extern "C" int vvv_port_debug_state(int what)
  * (3-8 time trials, 11 secret lab, 12-19 intermissions; see Script.h). */
 /* Testing aid (debugstart.txt "flip"): the next game starts in flip mode */
 extern "C" void vvv_port_set_flipmode(int on) { graphics.setflipmode = on != 0; }
+/* Testing aid (debugstart.txt "fcol"): the final level's colour cycling, as after the final
+ * stretch trigger (Game.cpp state 3006-ish), without playing there */
+extern "C" void vvv_port_debug_finalcolour(void)
+{
+    map.final_colormode = true;
+    map.final_colorframe = 1;
+}
 
 extern "C" bool vvv_port_start_mode(int mode)
 {

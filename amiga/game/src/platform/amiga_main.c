@@ -339,6 +339,13 @@ void genericCreate(void) {
 				break;
 			}
 		}
+		UBYTE finalColour = 0;
+		for(ULONG i = 0; spec && i + 4 <= len; ++i) {
+			if(spec[i] == 'f' && spec[i + 1] == 'c' && spec[i + 2] == 'o' && spec[i + 3] == 'l') {
+				finalColour = 1;
+				break;
+			}
+		}
 		if(spec && len > 0 && spec[0] == 'm' && len > 1 && spec[1] == 'o') {
 			/* "mode N": a StartMode (time trial, intermission, secret lab...) */
 			int n = 0;
@@ -346,6 +353,10 @@ void genericCreate(void) {
 			free(spec);
 			spec = 0;
 			vvv_port_start_mode(n);
+			if(finalColour) {
+				extern void vvv_port_debug_finalcolour(void);
+				vvv_port_debug_finalcolour();
+			}
 		}
 		if(spec) {
 			int v[5] = {0, 0, 0, 0, 0}, k = 0, neg = 0, have = 0;
