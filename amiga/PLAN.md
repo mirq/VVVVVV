@@ -267,7 +267,10 @@ plays effects only. Hand-made MODs can replace streaming later.
 - [x] Game's Music interface hooked onto Paula: music streams in game (overlay `MUS1` in
       'Welcome Aboard'), effects via paulaSfxPlay. Fixed: resume() after pause restarts the
       stream; the music volume option now sets Paula volume.
-- [ ] Fades are instant (music fade-in/out not emulated).
+- [x] Music fades as the original (Music.cpp FadeState stepping: 3 s in, 0.5 s / 2 s out,
+      song changes queued behind a fade-out); the fade level times the user volume reaches
+      Paula every frame through updatemutestate(). Host check: volume 0 -> 128 in ~90 ticks;
+      replays 25/25 identical.
 
 ### Phase 7 — Menus, modes, release
 - [ ] Title/options/time trials/credits, memory audit, 512K-chip pass.

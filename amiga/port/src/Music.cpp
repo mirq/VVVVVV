@@ -1,7 +1,7 @@
 /* Port replacement for Music.cpp: same song-selection state machine as the
- * original (currentsong / nicechange / halted...), but no audio. Fades finish
- * instantly. The Amiga build keeps this logic and adds ptplayer calls at the
- * marked hooks (vvv_music_play / vvv_sfx_play). */
+ * original (currentsong / nicechange / halted...) and the same volume fades
+ * (3 s in, 0.5 s / 2 s out, stepped by the game's timestep), with the platform
+ * hooks vvv_music_play / vvv_music_stop / vvv_music_volume / vvv_sfx_play. */
 #define MUSIC_DEFINITION
 #include "Music.h"
 #include "Game.h"
@@ -39,9 +39,33 @@ musicclass::musicclass(void)
 void musicclass::init(void) { num_pppppp_tracks = 16; }
 void musicclass::destroy(void) {}
 extern "C" void vvv_music_volume(int volume);
-/* 0..USER_VOLUME_MAX in the original; the platform maps it to Paula's 0..64 */
-void musicclass::set_music_volume(int volume) { vvv_music_volume(volume); }
+#define VVV_MAX_VOLUME 128 /* as in the original Music.cpp */
+/* volume 0..VVV_MAX_VOLUME (the fade level), scaled by the user's music volume as in the
+ * original; the platform takes 0..USER_VOLUME_MAX and maps it to Paula's 0..64 */
+void musicclass::set_music_volume(int volume)
+{
+    vvv_music_volume(volume * user_music_volume / VVV_MAX_VOLUME);
+}
 void musicclass::set_sound_volume(int) {}
+
+/* ---- fades: the original's FadeState stepping ---- */
+struct FadeState { int start_volume, end_volume, duration_ms, step_ms; };
+static struct FadeState fade;
+enum FadeCode { Fade_continue, Fade_finished };
+static enum FadeCode processmusicfade(struct FadeState* state, int* volume)
+{
+    if (state->duration_ms == 0 || state->start_volume == state->end_volume
+        || state->step_ms >= state->duration_ms)
+    {
+        *volume = state->end_volume;
+        state->step_ms = 0;
+        return Fade_finished;
+    }
+    const int range = state->end_volume - state->start_volume;
+    *volume = state->start_volume + range * state->step_ms / state->duration_ms;
+    state->step_ms += game.get_timestep();
+    return Fade_continue;
+}
 
 bool musicclass::play(int t)
 {
@@ -51,8 +75,33 @@ bool musicclass::play(int t)
     currentsong = t;
     haltedsong = -1;
     if (t == -1) return true;
-    s_paused = false;
-    vvv_music_play(t);
+    if (t == Music_PATHCOMPLETE || t == Music_PLENARY)
+    {
+        /* no fade in (as the original) */
+        s_paused = false;
+        vvv_music_play(t);
+        m_doFadeInVol = false;
+        m_doFadeOutVol = false;
+        controlVolume = VVV_MAX_VOLUME;
+        set_music_volume(controlVolume);
+    }
+    else if (m_doFadeOutVol)
+    {
+        /* already fading out: play it when the fade ends */
+        nicechange = t;
+        nicefade = true;
+        currentsong = -1;
+        if (quick_fade) fadeMusicVolumeOut(500);
+        else quick_fade = true;
+    }
+    else
+    {
+        s_paused = false;
+        vvv_music_play(t);
+        m_doFadeInVol = false;
+        m_doFadeOutVol = false;
+        fadeMusicVolumeIn(3000);
+    }
     return true;
 }
 bool musicclass::playid(const char*) { return false; }
@@ -67,7 +116,7 @@ void musicclass::resume(void)
     if (s_paused && currentsong != -1) vvv_music_play(currentsong);
     s_paused = false;
 }
-void musicclass::resumefade(const int) { resume(); }
+void musicclass::resumefade(const int fadein_ms) { resume(); fadeMusicVolumeIn(fadein_ms); }
 void musicclass::fadein(void) { resumefade(3000); }
 void musicclass::pause(void) { s_paused = true; vvv_music_stop(); }
 void musicclass::haltdasmusik(void) { haltdasmusik(false); }
@@ -81,14 +130,52 @@ void musicclass::haltdasmusik(const bool from_fade)
     if (!from_fade) { nicefade = false; nicechange = -1; }
 }
 void musicclass::silencedasmusik(void) { controlVolume = 0; m_doFadeInVol = false; m_doFadeOutVol = false; }
-void musicclass::fadeMusicVolumeIn(int) {}
-void musicclass::fadeMusicVolumeOut(const int) { haltdasmusik(true); }
-void musicclass::fadeout(const bool quick_fade_) { quick_fade = quick_fade_; fadeMusicVolumeOut(0); }
-void musicclass::processmusicfadein(void) {}
-void musicclass::processmusicfadeout(void) {}
+void musicclass::fadeMusicVolumeIn(int ms)
+{
+    if (halted()) return;
+    m_doFadeInVol = true;
+    m_doFadeOutVol = false;
+    controlVolume = 0;
+    set_music_volume(0);
+    fade.step_ms = 0;
+    fade.duration_ms = ms;
+    fade.start_volume = 0;
+    fade.end_volume = VVV_MAX_VOLUME;
+}
+void musicclass::fadeMusicVolumeOut(const int fadeout_ms)
+{
+    if (halted()) return;
+    m_doFadeInVol = false;
+    m_doFadeOutVol = true;
+    fade.step_ms = 0;
+    fade.duration_ms = fadeout_ms * controlVolume / VVV_MAX_VOLUME;
+    fade.start_volume = controlVolume;
+    fade.end_volume = 0;
+}
+void musicclass::fadeout(const bool quick_fade_)
+{
+    fadeMusicVolumeOut(quick_fade_ ? 500 : 2000);
+    quick_fade = quick_fade_;
+}
+void musicclass::processmusicfadein(void)
+{
+    if (processmusicfade(&fade, &controlVolume) == Fade_finished) m_doFadeInVol = false;
+}
+void musicclass::processmusicfadeout(void)
+{
+    if (processmusicfade(&fade, &controlVolume) == Fade_finished)
+    {
+        controlVolume = 0;
+        m_doFadeOutVol = false;
+        haltdasmusik(true);
+    }
+}
 void musicclass::processmusic(void)
 {
     if (!safeToProcessMusic) return;
+    if (m_doFadeInVol) processmusicfadein();
+    if (m_doFadeOutVol) processmusicfadeout();
+    /* This needs to come after processing fades */
     if (nicefade && halted())
     {
         play(nicechange);
@@ -191,4 +278,9 @@ const char* musicclass::getsoundid(int) { return ""; }
 void musicclass::pauseef(void) {}
 void musicclass::resumeef(void) {}
 bool musicclass::halted(void) { return s_paused; }
-void musicclass::updatemutestate(void) {}
+void musicclass::updatemutestate(void)
+{
+    /* called every frame (main.cpp): the fade level and the user's volume reach Paula here */
+    if (game.muted || game.musicmuted) set_music_volume(0);
+    else set_music_volume(controlVolume);
+}
