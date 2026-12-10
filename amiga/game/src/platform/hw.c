@@ -179,7 +179,14 @@ const UBYTE *hwImage(const char *name, ULONG *size) {
 	return 0;
 }
 
+static UBYTE s_ocsLevel[256];
 static void hwWaitFlip(void);
+/* backdrop colour for this frame (a full-screen fill behind the tiles, e.g. the lab's): colour
+ * register 0 instead of a full-screen blit; -1 = the room's black */
+static WORD s_backdrop = -1;
+void hwBackdrop(UBYTE r, UBYTE g, UBYTE b) {
+	s_backdrop = (WORD)((s_ocsLevel[r] << 8) | (s_ocsLevel[g] << 4) | s_ocsLevel[b]);
+}
 static volatile UBYTE s_flipPending; /* a flip is queued for the next vertical blank */
 static UWORD s_palNext[32];          /* colours the vertical-blank handler writes with it */
 
@@ -284,6 +291,7 @@ static void addDirty(WORD x0, WORD y0, WORD x1, WORD y1) {
 
 void hwFrameBegin(UBYTE base) {
 	PROF_T0();
+	s_backdrop = -1;
 	hwWaitFlip(); /* the back page is still on screen until the queued flip happens */
 	tBitMap *bm = s_buffer->pBack;
 	s_page = pageOf(bm);
@@ -380,6 +388,7 @@ static UWORD warpColour(UWORD slot) {
 /* Start of a frame that will not be drawn (static-frame skipping): only the per-frame colour
  * state is reset, so hwPen() hands out the same slots as when the pages were drawn. */
 void hwBeginPensOnly(void) {
+	s_backdrop = -1;
 	s_nDyn = 0;
 	s_dim = 0;
 }
@@ -440,7 +449,8 @@ void hwFramePresent(void) {
 	PROF_T0();
 	hwWaitFlip();
 	for(UBYTE i = 0; i < 16; ++i) {
-		UWORD room = dimWord(s_warpType && i >= 12 ? warpColour(i - 12) : s_roomPal[i]);
+		UWORD room = dimWord(s_warpType && i >= 12 ? warpColour(i - 12) :
+			(i == 0 && s_backdrop >= 0) ? (UWORD)s_backdrop : s_roomPal[i]);
 		UWORD dyn = dimWord(i < s_nDyn ? s_dynPal[i] : 0);
 		s_vport->pPalette[i] = room;
 		s_vport->pPalette[16 + i] = dyn;
@@ -459,8 +469,7 @@ void hwFramePresent(void) {
 /* ------------------------------------------------------------------ colours */
 
 /* 8-bit channel -> nearest OCS 4-bit level ((c + 8) / 17), as a table: 3 divides per pen
- * lookup were __divsi3 calls */
-static UBYTE s_ocsLevel[256];
+ * lookup were __divsi3 calls (s_ocsLevel is declared above) */
 UBYTE hwPen(UBYTE r, UBYTE g, UBYTE b) {
 	UWORD rgb = (UWORD)((s_ocsLevel[r] << 8) | (s_ocsLevel[g] << 4) | s_ocsLevel[b]);
 	for(UBYTE i = 0; i < (s_warpType ? 12 : 16); ++i) {

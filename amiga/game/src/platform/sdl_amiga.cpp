@@ -330,6 +330,14 @@ static void fillScreen(int x, int y, int w, int h, Uint8 r, Uint8 g, Uint8 b, Ui
     hash4(0xF111, ((ULONG)(UWORD)x << 16) | (UWORD)y, ((ULONG)(UWORD)w << 16) | (UWORD)h, pen);
     if (s_skip) return;
     if (full && pen == 0 && s_drawn == 0) { s_drawn++; return; } /* clear of an already clean page */
+    if (full && a == 255 && s_behind && s_frameBase == HW_BASE_PRISTINE && s_drawn == 0)
+    {
+        /* opaque backdrop behind the tiles as the frame's first draw (lab background): the
+         * non-tile pixels are colour 0, so it is a colour register, not a 320x240 blit */
+        s_drawn++;
+        hwBackdrop(r, g, b);
+        return;
+    }
     s_drawn++;
     hwFill(x, y, w, h, pen, s_behind);
 }
@@ -901,6 +909,38 @@ static bool renderInts(SDL_Texture* S, const int sx, const int sy, const int sw,
     }
     return true;
 }
+/* Graphics::drawbackground lab boxes (32x12 or 12x32): the box interior is the backdrop colour,
+ * which is colour 0 (hwBackdrop) and already on the restored page, so only the 1-pixel outline
+ * is drawn, as one mask blit (the original fills the box twice: outline colour, then the
+ * backdrop colour inside). Overlapping boxes show each other's outline. False: caller fills. */
+static UBYTE* s_boxMask[2];
+bool vvv_lab_box(int x, int y, int w, int h, int r, int g, int b)
+{
+    if (!isScreen(s_target) || !s_behind) return false;
+    const int shape = (w == 32 && h == 12) ? 0 : (w == 12 && h == 32) ? 1 : -1;
+    if (shape < 0) return false;
+    const UWORD rowBytes = shape == 0 ? 4 : 2;
+    if (!s_boxMask[shape])
+    {
+        UBYTE* m = (UBYTE*)hwAllocChip((ULONG)rowBytes * h + 4);
+        if (!m) return false;
+        for (int yy = 0; yy < h; yy++)
+            for (int xx = 0; xx < w; xx++)
+                if (yy == 0 || yy == h - 1 || xx == 0 || xx == w - 1)
+                    m[yy * rowBytes + (xx >> 3)] |= (UBYTE)(0x80 >> (xx & 7));
+        s_boxMask[shape] = m;
+    }
+    ensureFrame(s_target);
+    const UBYTE pen = hwPen((Uint8)r, (Uint8)g, (Uint8)b);
+    hash4(0xB0B0, ((ULONG)(UWORD)x << 16) | (UWORD)y, (ULONG)shape, pen);
+    if (s_skip) return true;
+    s_drawn++;
+    if (hwMaskBlit(s_boxMask[shape], rowBytes, (UWORD)w, (UWORD)h, x, y, pen, s_behind)) return true;
+    /* partly off the bitmap: the CPU mask path clips */
+    hwMask(s_boxMask[shape], rowBytes, 0, 0, (UWORD)w, (UWORD)h, x, y, 1, pen, s_behind);
+    return true;
+}
+
 /* Graphics::drawentity moving platforms/conveyors: n (4 or 8) copies of one 8x8 tile in a row,
  * drawn as one blit of a strip built in chip RAM instead of n tile calls. Returns false when it
  * cannot (the caller then draws the tiles one by one). */

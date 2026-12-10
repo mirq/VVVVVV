@@ -183,6 +183,8 @@ Speed round 3 (2026-12-10, measured on the emulated A500 with the overlay's own 
   tile calls; checkwall's solid-map probes taken row by row with a row-offset table (no muls
   per probe). Profiler: replay p_conveyors (rooms 116-117,108-109) 957k -> 685k,
   platforms 383k -> 334k, enemies 317k -> 291k, random walk 177k -> 172k cycles/tick.
+- Frame skipping was defeated in heavy rooms: a drawn frame longer than 8 frames triggered
+  the 'far behind' resync every tick. The resync threshold is now 25 frames.
 - Still over budget (budget ~218k): p_conveyors 685k (~120 checkwall calls/tick from
   entity floor/roof tests), platforms 334k, enemies 291k, tower 522k.
 
@@ -196,7 +198,8 @@ Speed round 3 (2026-12-10, measured on the emulated A500 with the overlay's own 
 - [x] Input: key presses are latched between polls (taps during slow frames reach the game).
 - [x] Key labels in prompts ("[ Press ACTION to Start ]", ENTER/ESC/R) from the port's
       ButtonGlyphs; the "levels" main-menu item is hidden (custom levels dropped).
-- [ ] Teleporter screen check.
+- [x] Teleporter: room teleporter prompt and the teleporter screen (frame, fog, target
+      names) checked in FS-UAE (start 102,111).
 
 ### Phase 5 — Special zones
 - [x] Tower renders (scrolling tiles3 layer, spikes, colour cycling through 30 palettes;
@@ -204,7 +207,15 @@ Speed round 3 (2026-12-10, measured on the emulated A500 with the overlay's own 
 - [x] Warp-zone backgrounds 3/4/5 as palette-phase look-alikes (`warp-*.png`).
 - [x] Tower logic: POS_MOD fast path, single tower.at() per collide, inline tower probes in
       checkwall: profiler 1,584k -> 522k cycles/tick; emulated A500 logic 6,818 -> 1,458 lines.
-- [ ] Lab backgrounds, final level colour changes, Gravitron, intermissions: not yet checked.
+- [x] Lab background: the full-screen backdrop fill is colour register 0 for the frame
+      (hwBackdrop), each moving box is one outline mask blit (interior = backdrop, already on
+      the restored page; overlapping boxes show each other's outline). Lab render
+      ~2,400-2,700 -> ~1,750-2,200 lines/frame.
+- [x] Mode starts checked in FS-UAE via debugstart.txt "mode N": final-level time trial
+      (countdown, Go!), intermission 1 (Vitellary text boxes), lab and warp-zone time trials;
+      Super Gravitron entrance (119,108) renders.
+- [ ] Gravitron gameplay, final level colour cycling, intermission 2, credits: not yet played
+      through.
 
 ### Phase 6 — Audio
 Decision (2026-12-10): ProTracker arrangements cannot be generated automatically, and
@@ -257,6 +268,7 @@ plays effects only. Hand-made MODs can replace streaming later.
 | 2026-12-10 | Room draw 2549 -> 1449 lines | lead | FS-UAE A500 status line `DRAW 1449 L`, picture identical |
 | 2026-12-10 | Phase 3 full-game link started; agent moved from venice (out of credits) to anthropic/claude-sonnet-5, same session | amiga-mid-dev | partial platform layer in tree (amiga/game/src/platform) |
 | 2026-12-10 | Phase 3: full game boots on the A500 (agent's platform layer finished by lead after the agent's providers failed); overlay timing; KPrintF serial logging removed from release paths | amiga-mid-dev (venice, then failed on anthropic and default provider), lead | FS-UAE screenshots `game-*.png`; timings table above |
+| 2026-12-10 | Frame-skip resync fix, lab backdrop/boxes, teleporter + mode starts checked | lead | host replays 25/25; FS-UAE lab 17% -> ~36% game speed, title/room/lab/Gravitron/teleporter/time trials/intermission screenshots |
 | 2026-12-10 | Platform strips in one blit, row-table wall probes | lead | host replays 25/25; FS-UAE platform room OK |
 | 2026-12-10 | Packed block rectangles, in-place platform updates, divide-free tile colours | lead | host replays 25/25; FS-UAE moving-platform room OK; platforms 415k -> 383k |
 | 2026-12-10 | Speed round 3: frame skipping, deferred flip, text fast-path fix, box borders, map caching, key latch | lead | host replays 25/25; FS-UAE title/menu/intro/gameplay/map; simple room ~1,450 -> ~606 lines/tick |

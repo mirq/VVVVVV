@@ -602,6 +602,17 @@ extern "C" int vvv_port_debug_state(int what)
     }
 }
 
+/* Testing aid (debugstart.txt "mode N"): start one of the game's modes directly, N = StartMode
+ * (3-8 time trials, 11 secret lab, 12-19 intermissions; see Script.h). */
+extern "C" bool vvv_port_start_mode(int mode)
+{
+    if (mode < 0 || mode > Start_INTERMISSION2_VICTORIA) return false;
+    music.currentsong = -1; music.nicefade = false;
+    script.startgamemode((enum StartMode) mode);
+    s_start_debug = 100 + mode;
+    return true;
+}
+
 extern "C" bool vvv_port_start_at(int rx, int ry, int x, int y, int g)
 {
     game.start();

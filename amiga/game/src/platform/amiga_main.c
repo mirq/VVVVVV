@@ -324,11 +324,20 @@ void genericCreate(void) {
 	s_nextTick = g_sTimerManager.uwFrameCounter;
 	profStart();
 	{
-		/* Testing aid: debugstart.txt next to the exe ("rx,ry,x,y[,gravity]") starts a new game
+		/* Testing aid: debugstart.txt next to the exe ("rx,ry,x,y[,gravity]" or "mode N") starts a new game
 		 * there instead of showing the title. Never shipped in release packages. */
 		extern UBYTE vvv_port_start_at(int rx, int ry, int x, int y, int g);
 		ULONG len = 0;
 		UBYTE *spec = vvvFsLoad("debugstart.txt", &len);
+		extern UBYTE vvv_port_start_mode(int mode);
+		if(spec && len > 0 && spec[0] == 'm') {
+			/* "mode N": a StartMode (time trial, intermission, secret lab...) */
+			int n = 0;
+			for(ULONG i = 0; i < len; ++i) if(spec[i] >= '0' && spec[i] <= '9') n = n * 10 + (spec[i] - '0');
+			free(spec);
+			spec = 0;
+			vvv_port_start_mode(n);
+		}
 		if(spec) {
 			int v[5] = {0, 0, 0, 0, 0}, k = 0, neg = 0, have = 0;
 			for(ULONG i = 0; i < len && k < 5; ++i) {
@@ -426,9 +435,11 @@ void genericProcess(void) {
 		pollInput();
 		vvv_port_tick(render);
 		/* 25 Hz: next tick two frames after this one was due; resynchronise only when far
-		 * behind (loading, room rebuilds), so that skipped ticks can catch up */
+		 * behind (loading, room rebuilds: half a second), so that skipped ticks can catch up
+		 * even when one drawn frame takes several ticks' time (8 frames was too few: heavy
+		 * rooms resynchronised every tick and never skipped) */
 		s_nextTick = (UWORD)(s_nextTick + 2);
-		if((WORD)(g_sTimerManager.uwFrameCounter - (UWORD)s_nextTick) > 8) {
+		if((WORD)(g_sTimerManager.uwFrameCounter - (UWORD)s_nextTick) > 25) {
 			s_nextTick = g_sTimerManager.uwFrameCounter;
 		}
 	}

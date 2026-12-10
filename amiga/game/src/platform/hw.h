@@ -58,6 +58,8 @@ UBYTE hwPen(UBYTE r, UBYTE g, UBYTE b);
 /* two-colour vertical stripes (even/odd columns), map fog; never behind the tile layer */
 /* wait until the blitter is idle (before rewriting a chip buffer a blit may still read) */
 void hwBlitIdle(void);
+/* this frame's colour 0 (backdrop behind the tiles) */
+void hwBackdrop(UBYTE r, UBYTE g, UBYTE b);
 void hwFillStripes(WORD x, WORD y, WORD w, WORD h, UBYTE penEven, UBYTE penOdd);
 void hwFill(WORD x, WORD y, WORD w, WORD h, UBYTE pen, UBYTE behind);
 void hwPixel(WORD x, WORD y, UBYTE pen, UBYTE behind);

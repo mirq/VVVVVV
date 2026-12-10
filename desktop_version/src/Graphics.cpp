@@ -1266,6 +1266,7 @@ extern "C" void vvv_tower_map(const short* cells, int rows, int camera, int colo
 extern "C" void vvv_tower_spikes(int top, int bottom);
 extern "C" bool vvv_textbox_border(int x, int y, int w, int h, int r, int g, int b);
 extern "C" bool vvv_tile_run(SDL_Texture* texture, int t, int x, int y, int n);
+extern "C" bool vvv_lab_box(int x, int y, int w, int h, int r, int g, int b);
 extern "C" bool vvv_grid_tile_col(SDL_Texture* texture, int t, int x, int y, int w, int h, int r, int g, int b, int a, int scalex, int scaley);
 #endif
 
@@ -2586,6 +2587,13 @@ void Graphics::drawbackground( int t )
             backboxrect.x = lerp(backboxes[i].x - backboxvx[i], backboxes[i].x);
             backboxrect.y = lerp(backboxes[i].y - backboxvy[i], backboxes[i].y);
 
+#ifdef VVV_AMIGA
+            if (vvv_lab_box((int) backboxrect.x, (int) backboxrect.y, (int) backboxrect.w, (int) backboxrect.h,
+                bcol.r, bcol.g, bcol.b))
+            {
+                continue;
+            }
+#endif
             fill_rect(&backboxrect, bcol);
             backboxrect.x++;
             backboxrect.y++;
