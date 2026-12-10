@@ -128,7 +128,12 @@ plays effects only. Hand-made MODs can replace streaming later.
 - [ ] Hook the game's Music.cpp interface (play/fadeout/playef) onto it.
 
 ### Phase 7 — Menus, modes, release
-- [ ] Title/options/time trials/credits, memory audit, 512K-chip pass, LHA + ADF packaging.
+- [ ] Title/options/time trials/credits, memory audit, 512K-chip pass.
+- [x] Hard-disk release script `amiga/tools/dist.sh` (+ `dist-README.txt` with the licence
+      notice): assembles exe, data, sfx, music, saves/, LHA + ZIP. Tested with the room
+      browser: 672 K without music.
+- [ ] Floppy ADF: data alone is ~630 K plus a ~500 K exe, so it needs two disks or
+      Shrinkler; decide once the real exe size is known.
 
 ## Risks
 - Fixed-point physics: rare 2-4 px transient drift at a friction tie (see Phase 2).
@@ -155,5 +160,6 @@ plays effects only. Hand-made MODs can replace streaming later.
 | 2026-12-10 | Lab-room colour reduction, V6IM image converter | amiga-junior-dev | lead rebuilt: all gfx round-trip PASS, `PASS: 426 room metadata records`, exe builds |
 | 2026-12-10 | Host pixel renderer, 21 physics replays, memory trim, save test | amiga-mid-dev (Sonnet 5.5 via venice) | lead re-ran: 18/21 IDENTICAL (3 known ties), `SAVE TEST PASS`, -Os 439467 text / 128012 bss, no soft-float |
 | 2026-12-10 | Room draw 2549 -> 1449 lines | lead | FS-UAE A500 status line `DRAW 1449 L`, picture identical |
+| 2026-12-10 | Release script + install README | lead | `dist.sh` produced VVVVVV.lha (207 KB, 52 files) |
 | 2026-12-10 | Paula audio driver (compile-only) | lead | Bartman -Wall -Wextra clean; .text 0x8ae bytes |
 | 2026-12-10 | `make_sfx.py` sound effect converter | lead | manifest: 28 files, 162,454 bytes; `00.sfx` header = v2, 517 words, 11025 Hz, raw, first word 0 |
