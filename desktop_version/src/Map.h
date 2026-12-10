@@ -112,6 +112,10 @@ public:
     /* Inline copy of collide()'s non-tower fast path (Map.cpp) for the collision loops in
      * Entity.cpp: a function call per probe costs ~650 cycles on a 68000. */
     static unsigned char collide_bits[1200];
+    unsigned int collide_gen = 1, solidmap_gen = 0;
+    bool solidmap_ok = false;
+    unsigned char solidmap[32 * 42];
+    void update_solidmap(void);
     inline __attribute__((always_inline)) bool collide_inline(int x, int y, const bool invincible)
     {
         const int ts = tileset;

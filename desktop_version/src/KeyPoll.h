@@ -54,7 +54,11 @@ public:
 
     bool isDown(SDL_Keycode key);
 
+#ifdef VVV_PORT
+    bool isDown(const std::vector<SDL_GamepadButton>& buttons); /* no per-call vector copy */
+#else
     bool isDown(std::vector<SDL_GamepadButton> buttons);
+#endif
     bool isDown(SDL_GamepadButton button);
     bool controllerButtonDown(void);
     bool controllerWantsLeft(bool includeVert);

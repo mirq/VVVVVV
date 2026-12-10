@@ -704,6 +704,33 @@ static void collide_table_init(void)
 static struct CollideTableInit { CollideTableInit() { collide_table_init(); } } collide_table_init_instance;
 #endif
 
+#ifdef VVV_PORT
+/* Padded per-room solid map: collide() for x -1..40, y -1..30 (row 0 = y -1, column 0 = x -1),
+ * both invincible variants (bit 0/1). Rebuilt when collide_gen moves (loadlevel, settile). */
+void mapclass::update_solidmap(void)
+{
+    solidmap_ok = !towermode && (unsigned int) tileset <= 2;
+    if (solidmap_ok)
+    {
+        const int maxy = 29 + extrarow;
+        for (int y = -1; y <= 30; y++)
+        {
+            for (int x = -1; x <= 40; x++)
+            {
+                unsigned char bits = 0;
+                if (y <= maxy)
+                {
+                    if (collide(x, y, false)) bits |= 1;
+                    if (collide(x, y, true)) bits |= 2;
+                }
+                solidmap[(y + 1) * 42 + (x + 1)] = bits;
+            }
+        }
+    }
+    solidmap_gen = collide_gen;
+}
+#endif
+
 bool mapclass::collide(int x, int y, const bool invincible)
 {
 #ifdef VVV_PORT
@@ -781,6 +808,9 @@ void mapclass::settile(int xp, int yp, int t)
     {
         contents[TILE_IDX(xp, yp)] = t;
     }
+#ifdef VVV_PORT
+    collide_gen++;
+#endif
 }
 
 
@@ -1405,6 +1435,9 @@ static void copy_short_to_int(int* dest, const short* src, const size_t size)
 
 void mapclass::loadlevel(int rx, int ry)
 {
+#ifdef VVV_PORT
+    collide_gen++;
+#endif
     int t;
     if (revealmap)
     {
@@ -2336,6 +2369,9 @@ void mapclass::loadlevel(int rx, int ry)
             }
         }
     }
+#ifdef VVV_PORT
+    collide_gen++; /* tiles, tileset, extrarow or tower mode may have changed */
+#endif
 }
 
 void mapclass::twoframedelayfix(void)

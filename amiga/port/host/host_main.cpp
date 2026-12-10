@@ -30,6 +30,7 @@
 #include "Music.h"
 
 extern "C" bool vvv_port_init(void);
+extern "C" void vvv_keypoll_set(unsigned int code, int down);
 extern "C" void vvv_port_tick(bool render);
 extern "C" void vvv_port_shutdown(void);
 extern unsigned long vvv_draw_calls;
@@ -104,9 +105,9 @@ static bool load_replay(const char* path)
 static void apply_keys(unsigned long mask)
 {
     for (unsigned i = 0; i < sizeof(actions) / sizeof(actions[0]); i++)
-        key.keymap[actions[i].key] = false;
+        vvv_keypoll_set(actions[i].key, 0);
     for (unsigned i = 0; i < sizeof(actions) / sizeof(actions[0]); i++)
-        if (mask & (1ul << i)) key.keymap[actions[i].key] = true;
+        if (mask & (1ul << i)) vvv_keypoll_set(actions[i].key, 1);
 }
 
 /* print a vfloat as integer thousandths without touching float conversions

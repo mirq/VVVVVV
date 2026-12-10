@@ -24,12 +24,26 @@ void KeyPoll::enabletextentry(void) { keybuffer = ""; }
 void KeyPoll::disabletextentry(void) {}
 bool KeyPoll::textentry(void) { return false; }
 void KeyPoll::Poll(void) {}
+/* Direct table for ASCII keys and the four arrows (the keys the game polls every tick): a
+ * std::map lookup per isDown() call is costly on the 68000. Kept in sync by vvv_keypoll_set,
+ * which every platform uses to change key states. */
+static bool s_fastkeys[132];
+static inline int fastkey_index(SDL_Keycode k)
+{
+    if (k < 128) return (int) k;
+    if (k >= 0x4000004Fu && k <= 0x40000052u) return 128 + (int) (k - 0x4000004Fu);
+    return -1;
+}
+extern "C" void vvv_keypoll_set(unsigned int code, int down);
+
 bool KeyPoll::isDown(SDL_Keycode k)
 {
+    const int i = fastkey_index(k);
+    if (i >= 0) return s_fastkeys[i];
     std::map<SDL_Keycode, bool>::iterator it = keymap.find(k);
     return it != keymap.end() && it->second;
 }
-bool KeyPoll::isDown(std::vector<SDL_GamepadButton> buttons)
+bool KeyPoll::isDown(const std::vector<SDL_GamepadButton>& buttons)
 {
     for (size_t i = 0; i < buttons.size(); i++) if (isDown(buttons[i])) return true;
     return false;
@@ -44,3 +58,11 @@ bool KeyPoll::controllerWantsLeft(bool) { return false; }
 bool KeyPoll::controllerWantsRight(bool) { return false; }
 bool KeyPoll::controllerWantsUp(void) { return false; }
 bool KeyPoll::controllerWantsDown(void) { return false; }
+
+extern KeyPoll key; /* defined in main.cpp; KEY_DEFINITION hides the header's declaration */
+extern "C" void vvv_keypoll_set(unsigned int code, int down)
+{
+    key.keymap[code] = down != 0;
+    const int i = fastkey_index(code);
+    if (i >= 0) s_fastkeys[i] = down != 0;
+}

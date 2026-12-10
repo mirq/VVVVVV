@@ -682,6 +682,7 @@ void vvv_present(void)
     vvvPresent();
 }
 
-void vvv_set_key(unsigned code, int down) { key.keymap[code] = down != 0; }
+void vvv_keypoll_set(unsigned int code, int down);
+void vvv_set_key(unsigned code, int down) { vvv_keypoll_set(code, down); }
 
 } /* extern "C" */

@@ -4256,18 +4256,13 @@ bool entityclass::checkblocks(const SDL_Rect& temprect, const vfloat dx, const v
 }
 
 #ifdef VVV_PORT
-static inline __attribute__((always_inline)) bool probe_solid(const int* contents, const int maxy,
-    const int shift, int x, int y, const bool invincible)
+/* checkwall probe: one bounds check and one byte from the room's padded solid map (Map.cpp
+ * update_solidmap), same result as map.collide(x, y, invincible). */
+static inline __attribute__((always_inline)) bool probe_solid(const unsigned char* solid,
+    const int bit, const int x, const int y)
 {
-    if (y == -1) y = 0;
-    else if (y == maxy) y = maxy - 1;
-    if ((unsigned int) y >= (unsigned int) maxy) return false;
-    if (x == -1) x = 0;
-    else if (x == 40) x = 39;
-    if ((unsigned int) x >= 40u) return false;
-    const int tile = contents[x + (y << 5) + (y << 3)];
-    if ((unsigned int) tile >= 1200u) return map.collide(x, y, invincible);
-    return (mapclass::collide_bits[tile] >> shift) & 1;
+    if ((unsigned int) (x + 1) > 41u || (unsigned int) (y + 1) > 31u) return false;
+    return (solid[(y + 1) * 42 + x + 1] >> bit) & 1;
 }
 #endif
 
@@ -4279,13 +4274,13 @@ bool entityclass::checkwall(const bool invincible, const SDL_Rect& temprect, con
         if (checkblocks(temprect, dx, dy, dr, skipdirblocks)) return true;
     }
 #ifdef VVV_PORT
-    /* Port speed-up: the map fields collide() reads are loaded once here, and each probe is
-     * a table lookup (same result as map.collide(), see mapclass::collide_inline). */
-    const bool fast = !map.towermode && (unsigned int) map.tileset <= 2;
-    const int* const probe_contents = map.contents;
-    const int probe_maxy = 29 + map.extrarow;
-    const int probe_shift = (map.tileset << 1) + (invincible ? 1 : 0);
-#define MAP_COLLIDE(x, y, inv) (fast ? probe_solid(probe_contents, probe_maxy, probe_shift, x, y, inv) : map.collide(x, y, inv))
+    /* Port speed-up: each probe is one byte of the room's solid map (same result as
+     * map.collide(); see mapclass::update_solidmap). */
+    if (map.solidmap_gen != map.collide_gen) map.update_solidmap();
+    const bool fast = map.solidmap_ok;
+    const unsigned char* const probe_map = map.solidmap;
+    const int probe_bit = invincible ? 1 : 0;
+#define MAP_COLLIDE(x, y, inv) (fast ? probe_solid(probe_map, probe_bit, x, y) : map.collide(x, y, inv))
 #else
 #define MAP_COLLIDE(x, y, inv) map.collide(x, y, inv)
 #endif

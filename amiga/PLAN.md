@@ -135,9 +135,9 @@ code; calibrated against the emulated A500: x1.2-1.3), perf overlay with per-pri
 | scene | start | now |
 |---|---|---|
 | intro cutscene (3 crew, text boxes) | 1,558k | 366k |
-| enemies room (113,106) | 553k | 385k |
-| moving platforms room (110,106) | 734k | 430k |
-| random walk (108,108) | 204k | — |
+| enemies room (113,106) | 553k | 351k |
+| moving platforms room (110,106) | 734k | 380k |
+| random walk (108,108) | 204k | 169k |
 
 Changes so far (all host replays still identical tick by tick, 25/25):
 - renderer: draw_grid_tile fast path (no query_texture/32-bit divides/float rects per glyph),
@@ -145,7 +145,8 @@ Changes so far (all host replays still identical tick by tick, 25/25):
   stars in one tight loop with their own restore, no per-frame 2400-byte tile-map compare,
   row-offset and colour-level tables instead of software multiply/divide, blits sized to the
   used width (strings were falling back to the CPU path), lazy frame start.
-- logic: collide() table lookup + inlined probes in checkwall, rect intersection by reference
+- logic: collide() table lookup; checkwall probes read a padded per-room solid map rebuilt
+  on loadlevel/settile; KeyPoll fast key table and vector by reference; rect intersection by reference
   (was two struct copies per test), filtered block lists for checkblocks/checkdamage,
   lerp short-cut (alpha is always 1), input polling only for changed keys.
 - emulated A500 (intro, raster lines per tick): logic 1,092 -> 780-814, render work
