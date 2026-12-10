@@ -6773,7 +6773,9 @@ void Game::createmenu( enum Menu::MenuName t, bool samemenu/*= false*/ )
 #if !defined(MAKEANDPLAY)
         option(loc::gettext("play"));
 #endif
+#ifndef VVV_PORT /* custom levels are dropped in the port */
         option(loc::gettext("levels"));
+#endif
         option(loc::gettext("options"));
         if (loc::show_translator_menu)
         {

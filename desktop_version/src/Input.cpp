@@ -448,7 +448,9 @@ static void menuactionpress(void)
 #if !defined(MAKEANDPLAY)
         OPTION_ID(0) /* play */
 #endif
+#ifndef VVV_PORT /* custom levels are dropped in the port */
         OPTION_ID(1) /* levels */
+#endif
         OPTION_ID(2) /* options */
         if (loc::show_translator_menu)
         {
