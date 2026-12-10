@@ -1,0 +1,120 @@
+# VVVVVV for the Amiga 500 (ACE) — plan and progress
+
+Branch `amiga-port` of https://github.com/mirq/VVVVVV. Everything Amiga-specific lives
+under `amiga/`; changes to `desktop_version/src` are kept small and behind `VVV_AMIGA` /
+`VVV_PORT` defines so the desktop build is untouched.
+
+Status legend: `[x]` done and verified, `[~]` in progress, `[ ]` not started.
+The progress log at the bottom records what was done, by whom, and how it was verified.
+
+## Target and assumptions
+- A500: 68000 at 7 MHz, no FPU, OCS/ECS, PAL. Budget: 1 MB chip + at least 1 MB fast/slow.
+  A 512K-chip variant stays possible but is not the first goal.
+- One logic tick per two PAL frames: 25 Hz, game runs at 83% of original speed (logic unchanged).
+- Hard-disk install first, floppy later.
+- Main game only. Dropped: level editor, custom levels, localisation (English only), level
+  debugger, over-30-fps interpolation, glitchrunner modes, Steam/GOG, controller glyphs.
+- Assets: the free Make and Play `data.zip` (graphics, sounds, music blob). The licence
+  exception for ports to platforms without an official build allows distributing them.
+  `data.zip` is never committed; tools read it from `$VVVVVV_DATA` (default `~/vvvvvv-data/data`).
+
+## Architecture (decided 2026-12-10)
+
+The first plan was a C rewrite of the game logic. Measured facts changed that:
+- Bartman GCC 15.1 includes `cc1plus`, so C++ compiles for the 68000
+  (`-ffreestanding -fno-exceptions -fno-rtti -fno-threadsafe-statics`).
+- It ships no libgcc: any float operation fails to link (`__mulsf3`, `__fixsfsi`).
+- Floats in gameplay code are few (Entity 43 lines, Map 20, Game 22, Logic 6, Script 5).
+
+So the port **compiles the original C++ game logic** instead of rewriting it:
+
+| Layer | Where | What |
+|---|---|---|
+| Original logic | `desktop_version/src` | Ent, Entity, Map, Logic, Game, Script, Scripts, TerminalScripts, Input, Textbox, Tower, BlockV, UtilityClass, Render, most of Graphics. Edited only behind `VVV_PORT` ifdefs. |
+| Generated level code | build dir | Level classes with tile arrays moved to `rooms.pak` (`amiga/tools/levels`). |
+| Compat layer | `amiga/port/compat` | SDL3 header shim (types, `SDL_strcmp`, `SDL_Rect`, ...), small `std::vector`/`std::string`/`std::map`, `vfloat` fixed-point type. Same code on host and Amiga. |
+| Platform layer | `amiga/port/host`, `amiga/game/src/amiga` | Graphics backend, input, audio, files, saves. Host = headless (PNG frame dumps, input replay). Amiga = ACE. |
+| Host tools | `amiga/tools` | Python/C++ converters for levels, graphics, fonts, audio. |
+
+Fixed point: `vfloat` is `float` in the host reference build and a 16.16 class with operator
+overloads in the port build, so the physics code stays textually the original. Host traces
+of both builds are compared tick by tick.
+
+Endianness: all packs and saves are big-endian, read byte by byte (never struct casts),
+because the same code also runs on little-endian Linux.
+
+## Display design
+- 320x256 lores PAL, **5 bitplanes (32 colours)**, ACE simpleBuffer double buffered plus a
+  pristine buffer. 320x240 game area centred (8 px borders top and bottom).
+- Bitmaps carry a 32 px margin on each side so sprites can cross screen edges without the
+  blitter writing out of bounds.
+- Retained-mode renderer behind the original drawing calls: background + room tiles go to
+  the pristine buffer when the game redraws its map; everything drawn later in a frame
+  (entities, text boxes, HUD) goes to the back buffer and its rectangle is recorded, so the
+  next frame on that buffer restores only those rectangles.
+- Colour: palette 0-15 for room tiles/background, 16-31 dynamic. Single-colour sprites and
+  text are drawn as 1bpp masks into the planes that form a dynamic colour slot; slots are
+  assigned per frame from the RGB the game asks for (glow/flash become palette writes).
+- Animated backgrounds: stars plotted where the map tile is empty; warp stripes by colour
+  cycling; tower parallax simplified.
+
+## Phases
+
+### Phase 0 — Measurements and decisions
+- [x] Obtain `data.zip` (Make and Play edition, 2026-04 release) into `~/vvvvvv-data`.
+- [x] Confirm the C++ toolchain route (Bartman g++ freestanding, no libgcc).
+- [ ] Count colours per room after 12-bit rounding; finalise palette slot table.
+- [ ] Reference traces from the host float build (replaces desktop SDL build traces).
+
+### Phase 1 — Host asset pipeline
+- [x] Room tile arrays to `rooms.pak` (RLE + copy-up, 1,094,400 -> 95,229 bytes) with
+      rewritten level sources; verified against the originals (`run_check.sh`).
+- [ ] Graphics: tiles/tiles2/tiles3 to planar with per-room palettes; sprites/flipsprites to
+      1bpp masks; font to 1bpp glyphs; teleporter, minimap, endings.
+- [ ] Sound effects to 8-bit mono ptplayer samples.
+- [ ] Music: decide format (see Phase 6).
+
+### Phase 2 — Compat layer and host build
+- [ ] SDL3 shim headers, mini STL, `vfloat`.
+- [ ] Headless host build running the original logic (title -> new game) with replaceable
+      graphics/audio/input backends; binary big-endian saves replacing tinyxml2.
+- [ ] Input recording/replay and per-tick state traces; float vs fixed comparison.
+
+### Phase 3 — First playable on the Amiga
+- [ ] ACE skeleton (CMake, Bartman, 68000), view, palettes, file loading.
+- [ ] Retained-mode renderer: tiles, mono-bob sprites, text, dirty-rect restore.
+- [ ] Input (joystick + keyboard), 25 Hz tick, room transitions, death/respawn.
+- [ ] Exit: Space Station 1 playable in FS-UAE at steady 25 Hz.
+
+### Phase 4 — Story and UI
+- [ ] Scripts and cutscenes, text boxes, room names, map/teleporter screens, saves.
+
+### Phase 5 — Special zones
+- [ ] Tower scrolling, warp zone, lab, final level, Gravitron, intermissions.
+
+### Phase 6 — Audio
+- [ ] Sound effects via ptplayer; music (format decision pending: MOD arrangements vs
+      low-rate sample loops).
+
+### Phase 7 — Menus, modes, release
+- [ ] Title/options/time trials/credits, memory audit, 512K-chip pass, LHA + ADF packaging.
+
+## Risks
+- Fixed-point physics drift (trace comparison gate in Phase 2).
+- Executable size of the original logic on the 68000 (measure in Phase 3).
+- Rooms needing more colours than the slot table.
+- Room-change hitch (estimated 0.15-0.25 s).
+- 83% speed changing difficulty.
+- Tower scrolling with bobs.
+- Music.
+
+## How to verify
+- Room pack: `amiga/tools/levels/harness/run_check.sh <repo> <workdir>` must print `PASS`.
+
+## Progress log
+| Date | What | Who | Evidence |
+|---|---|---|---|
+| 2026-12-10 | Feasibility analysis and plan | lead (Claude) | this file |
+| 2026-12-10 | Make and Play `data.zip` fetched to `~/vvvvvv-data` (not in git) | lead | 21 PNGs, 29 WAVs, `vvvvvvmusic.vvv` |
+| 2026-12-10 | Bartman g++ freestanding compile test; found no libgcc (soft float missing) | lead | `__mulsf3` undefined in test object |
+| 2026-12-10 | `extract_rooms.py`, `roompack.c`, verification harness | lead | `PASS: 746014 dump lines identical`, all 426 entries requested |
