@@ -214,6 +214,12 @@ Speed round 3 (2026-12-10, measured on the emulated A500 with the overlay's own 
   platforms -> 251k, conveyors -> 456k. FS-UAE logic per tick: platforms ~650 -> ~527 lines,
   enemies ~300 -> ~172.
 
+- Wide fills split: partial edge words keep the masked read-modify-write blit, the whole words
+  are D-only (black/pen 31: one blit over all five interleaved planes). Enemies room with its
+  entry dialogue (FS-UAE, clean run): fills ~260 -> ~143 lines; render ~1,620 -> ~1,570.
+  What remains there: restore ~250 (area of last frame's text box, enemies, player) and 12
+  mask blits ~380 - both only shrink with redraw-only-what-changed (awaiting decision).
+
 ### Phase 4 — Story and UI
 - [x] Scripts and cutscenes (intro), text boxes, outlined room names, quick/tele saves.
 - [x] Map screen: striped 'covered' fog as merged rectangles (one blit per plane each),

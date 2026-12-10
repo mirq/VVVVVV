@@ -616,12 +616,8 @@ static void fillCpu(WORD bx0, WORD by0, WORD bx1, WORD by1, UBYTE pen, UBYTE beh
 	}
 }
 
-static void fillBlit(WORD bx0, WORD by0, WORD bx1, WORD by1, UBYTE pen, UBYTE behind) {
-	UWORD xw0 = bx0 >> 4, xw1 = (bx1 - 1) >> 4, words = xw1 - xw0 + 1;
-	UWORD first = 0xFFFF >> (bx0 & 15);
-	UWORD lastBits = bx1 - xw1 * 16; /* 1..16 pixels used in the last word */
-	UWORD last = (UWORD)(0xFFFF << (16 - lastBits));
-	UWORD h = by1 - by0;
+/* masked fill of word columns [xw0, xw0 + words) (edge masks first/last), rows by0..by0+h */
+static void fillBlitMasked(UWORD xw0, UWORD words, UWORD first, UWORD last, WORD by0, UWORD h, UBYTE pen, UBYTE behind) {
 	ULONG offs = ROW(by0) + xw0 * 2;
 	while(h) {
 		UWORD chunk = h > 1000 ? 1000 : h;
@@ -645,6 +641,58 @@ static void fillBlit(WORD bx0, WORD by0, WORD bx1, WORD by1, UBYTE pen, UBYTE be
 		offs += (ULONG)chunk * STRIDE;
 		h -= chunk;
 	}
+}
+
+/* whole words, not behind the tiles: D only (no read of the page). Black (and pen 31) is one
+ * blit over all five interleaved planes, the other pens one blit per plane. */
+static void fillBlitWords(UWORD xw0, UWORD words, WORD by0, UWORD h, UBYTE pen) {
+	ULONG offs = ROW(by0) + xw0 * 2;
+	if(pen == 0 || pen == (1 << BPP) - 1) {
+		const UWORD value = pen ? 0xFF : 0x00;
+		while(h) {
+			UWORD chunk = h > 200 ? 200 : h; /* chunk * BPP rows <= 1024 */
+			blitWait();
+			g_pCustom->bltcon0 = USED | value;
+			g_pCustom->bltcon1 = 0;
+			g_pCustom->bltdmod = PLANE_ROW - 2 * words;
+			g_pCustom->bltdpt = s_page->bm->Planes[0] + offs;
+			g_pCustom->bltsize = ((chunk * BPP) << 6) | words;
+			offs += (ULONG)chunk * STRIDE;
+			h -= chunk;
+		}
+		return;
+	}
+	while(h) {
+		UWORD chunk = h > 1000 ? 1000 : h;
+		for(UBYTE p = 0; p < BPP; ++p) {
+			blitWait();
+			g_pCustom->bltcon0 = USED | (((pen >> p) & 1) ? 0xFF : 0x00);
+			g_pCustom->bltcon1 = 0;
+			g_pCustom->bltdmod = STRIDE - 2 * words;
+			g_pCustom->bltdpt = s_page->bm->Planes[p] + offs;
+			g_pCustom->bltsize = (chunk << 6) | words;
+		}
+		offs += (ULONG)chunk * STRIDE;
+		h -= chunk;
+	}
+}
+
+static void fillBlit(WORD bx0, WORD by0, WORD bx1, WORD by1, UBYTE pen, UBYTE behind) {
+	UWORD xw0 = bx0 >> 4, xw1 = (bx1 - 1) >> 4, words = xw1 - xw0 + 1;
+	UWORD first = 0xFFFF >> (bx0 & 15);
+	UWORD lastBits = bx1 - xw1 * 16; /* 1..16 pixels used in the last word */
+	UWORD last = (UWORD)(0xFFFF << (16 - lastBits));
+	UWORD h = by1 - by0;
+	if(!behind && words >= 3) {
+		/* partial edge words keep the masked (read-modify-write) blit, the rest is D only */
+		const UWORD left = first != 0xFFFF, right = last != 0xFFFF;
+		const UWORD mid = words - left - right;
+		if(left) fillBlitMasked(xw0, 1, first, 0xFFFF, by0, h, pen, 0);
+		if(right) fillBlitMasked(xw1, 1, 0xFFFF, last, by0, h, pen, 0);
+		fillBlitWords(xw0 + left, mid, by0, h, pen);
+		return;
+	}
+	fillBlitMasked(xw0, words, first, last, by0, h, pen, behind);
 }
 
 /* 2x2 stars (Graphics::drawbackground case 1) in one tight loop; positions are kept per page
