@@ -273,7 +273,13 @@ plays effects only. Hand-made MODs can replace streaming later.
       replays 25/25 identical.
 
 ### Phase 7 — Menus, modes, release
-- [ ] Title/options/time trials/credits, memory audit, 512K-chip pass.
+- [x] Title, options, time trials, credits checked. Quit from the main menu now goes through
+      the full ACE teardown (VVV_exit -> vvv_platform_exit): before, exit() left a dead black
+      screen; now it returns to the CLI and writes metrics.txt.
+- [x] Memory audit (stock emulated A500, 1 MB chip + 1 MB slow, no fast): after init
+      chip free 393,736 bytes, other free 1,552 bytes (slow RAM effectively full, later
+      allocations come from chip). Exe sections: see the progress log. A 512 KB-chip
+      machine is out of reach without moving assets out of RAM (not planned).
 - [x] Hard-disk release script `amiga/tools/dist.sh` (+ `dist-README.txt` with the licence
       notice): assembles exe, data, sfx, music, saves/, LHA + ZIP. Real game release build:
       VVVVVV.lha 16.9 MB (72 files, with music), unpacks to a byte-identical exe.
@@ -308,6 +314,7 @@ plays effects only. Hand-made MODs can replace streaming later.
 | 2026-12-10 | Room draw 2549 -> 1449 lines | lead | FS-UAE A500 status line `DRAW 1449 L`, picture identical |
 | 2026-12-10 | Phase 3 full-game link started; agent moved from venice (out of credits) to anthropic/claude-sonnet-5, same session | amiga-mid-dev | partial platform layer in tree (amiga/game/src/platform) |
 | 2026-12-10 | Phase 3: full game boots on the A500 (agent's platform layer finished by lead after the agent's providers failed); overlay timing; KPrintF serial logging removed from release paths | amiga-mid-dev (venice, then failed on anthropic and default provider), lead | FS-UAE screenshots `game-*.png`; timings table above |
+| 2026-12-10 | Final colour cycling, intermission 2, music fades, quit fix, memory audit | lead | FS-UAE screenshots; host fade check; metrics.txt: chip free 393,736 / other free 1,552 |
 | 2026-12-10 | One-pass outlined text, one-blit text-box frames, flip mode verified | lead | FS-UAE time trial HUD clean, masks 21 -> 13 |
 | 2026-12-10 | Room name baked into the clean page | lead | FS-UAE: names correct in tower, room changes; empty room render 650 -> 410 |
 | 2026-12-10 | Sprite starfield | lead | FS-UAE: stars behind walls, none on the map; simple room render 940 -> 650 lines |

@@ -502,6 +502,19 @@ void genericDestroy(void) {
 	}
 }
 
+/* The game's own exit (VVV_exit: the main menu's "quit"): the full ACE teardown, so the OS gets
+ * its display, interrupts and memory back (plain exit() left a black, dead screen). */
+void vvv_platform_exit(int code) {
+	genericDestroy();
+	copDestroy();
+	blitManagerDestroy();
+	timerDestroy();
+	memDestroy();
+	logClose();
+	systemDestroy();
+	exit(code);
+}
+
 void roompack_fatal(const char *msg, int id) {
 	(void)id;
 	genericDestroy();

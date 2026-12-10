@@ -360,8 +360,14 @@ static void cleanup(void)
     FILESYSTEM_deinit();
 }
 
+#ifdef VVV_AMIGA
+extern "C" void vvv_platform_exit(int code); /* amiga_main.c: ACE teardown (calls cleanup()) */
+#endif
 SDL_NORETURN void VVV_exit(const int exit_code)
 {
+#ifdef VVV_AMIGA
+    vvv_platform_exit(exit_code);
+#endif
     cleanup();
     exit(exit_code);
 }
