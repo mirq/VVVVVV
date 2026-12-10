@@ -29,9 +29,9 @@
 #include "Script.h"
 #include "Music.h"
 
-extern bool vvv_port_init(void);
-extern void vvv_port_tick(bool render);
-extern void vvv_port_shutdown(void);
+extern "C" bool vvv_port_init(void);
+extern "C" void vvv_port_tick(bool render);
+extern "C" void vvv_port_shutdown(void);
 extern unsigned long vvv_draw_calls;
 
 extern "C" void roompack_fatal(const char* msg, int id)

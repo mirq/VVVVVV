@@ -1,0 +1,793 @@
+/* Amiga display + drawing primitives. See hw.h. Design notes:
+ *  - Two interleaved 384x256x5 pages (ACE simple buffer, copper double buffering) and a pristine
+ *    bitmap holding the current room's tile layer (palette entries 0-15, bitplane 4 = 0).
+ *  - Everything else the game draws is a 1bpp mask or a filled rectangle painted in one pen of the
+ *    dynamic colour slots 16-31 (plane 4 = 1), so all five planes of the covered pixels are replaced.
+ *  - Each draw on a page records a dirty rectangle; at the start of the next frame on that page the
+ *    rectangles are restored from the pristine layer (or cleared when the frame base is black).
+ *  - "behind" draws (starfield, lab boxes: drawn before the game copies the foreground layer) are
+ *    only painted where the tile-opacity mask is clear.
+ * Binary files are decoded bytewise (big-endian). */
+#include <stdlib.h>
+#include <ace/types.h>
+#include <ace/managers/system.h>
+#include <ace/managers/memory.h>
+#include <ace/managers/log.h>
+#include <ace/managers/timer.h>
+#include <ace/managers/blit.h>
+#include <ace/managers/copper.h>
+#include <ace/managers/key.h>
+#include <ace/managers/joy.h>
+#include <ace/managers/viewport/simplebuffer.h>
+#include <ace/utils/disk_file.h>
+#include <proto/exec.h>
+#include <string.h>
+#include <bartman/gcc8_c_support.h>
+#include "hw.h"
+
+#define WIDTH 384
+#define HEIGHT 256
+#define MARGIN 32
+#define BPP 5
+#define PLANE_ROW (WIDTH / 8)
+#define STRIDE (PLANE_ROW * BPP)
+#define TILE_LIMIT 1200
+#define RG_FIXED 84
+#define MAX_DIRTY 120
+#define GAME_W 320
+#define GAME_H 240
+
+typedef struct {
+	UBYTE *data;
+	ULONG size;
+} Asset;
+
+typedef struct {
+	UWORD xw0, xw1, y0, y1; /* word columns (inclusive) and rows [y0,y1) in bitmap coordinates */
+} Dirty;
+
+typedef struct {
+	tBitMap *bm;
+	Dirty dirty[MAX_DIRTY];
+	UWORD nDirty;
+	UBYTE full;  /* whole page must be restored */
+	UBYTE base;  /* HW_BASE_* of the last frame drawn on it */
+	UBYTE gen;   /* pristine generation it was last refreshed from */
+} Page;
+
+static tView *s_view;
+static tVPort *s_vport;
+static tSimpleBufferManager *s_buffer;
+static tBitMap *s_pristine;
+static UBYTE *s_tmask; /* 1 plane, HEIGHT rows x PLANE_ROW bytes, chip */
+static Page s_pages[2];
+static Page *s_page;   /* page being drawn this frame */
+static UBYTE s_frameActive, s_gen = 1;
+static Asset s_gfx, s_tiles[3], s_tmasks[3], s_sprites[2], s_font, s_images[10];
+static const char *const s_imageNames[10] = {"teleporter", "levelcomplete", "minimap", "elephant",
+	"gamecomplete", "fliplevelcomplete", "flipgamecomplete", "ending", "", ""};
+static UBYTE *s_fontW, *s_tileW[2]; /* chip, word-expanded masks */
+static const UBYTE *s_record;
+static UWORD s_roomId;
+static const UBYTE *s_tilePtr[TILE_LIMIT];
+static UWORD s_roomPal[16];
+static UWORD s_dynPal[16];
+static UBYTE s_nDyn;
+static UBYTE s_dim;
+static UBYTE s_minterm[2][2]; /* [penbit][behind] -> blitter minterm */
+static UBYTE s_ready;
+static ULONG s_chipBefore, s_otherBefore;
+
+static UWORD be16(const UBYTE *p) {
+	return ((UWORD)p[0] << 8) | p[1];
+}
+static ULONG be32(const UBYTE *p) {
+	return ((ULONG)p[0] << 24) | ((ULONG)p[1] << 16) | ((ULONG)p[2] << 8) | p[3];
+}
+
+static UBYTE loadAsset(Asset *asset, const char *path, ULONG flags) {
+	tFile *file = diskFileOpen(path, DISK_FILE_MODE_READ, 1);
+	if(!file) {
+		return 0;
+	}
+	LONG size = fileGetSize(file);
+	if(size <= 0) {
+		fileClose(file);
+		return 0;
+	}
+	asset->size = (ULONG)size;
+	/* two zero bytes of slack: shifted mask look-ahead reads one byte past the end */
+	asset->data = memAlloc(asset->size + 2, flags | MEMF_CLEAR);
+	if(!asset->data) {
+		fileClose(file);
+		return 0;
+	}
+	ULONG read = fileReadBytes(file, asset->data, asset->size);
+	fileClose(file);
+	return read == asset->size;
+}
+static void freeAsset(Asset *asset) {
+	if(asset->data) {
+		memFree(asset->data, asset->size + 2);
+	}
+	asset->data = 0;
+}
+
+/* per-frame profiling (raster lines spent in each primitive) */
+ULONG g_hwProf[6]; /* 0 begin, 1 present, 2 fill, 3 mask, 4 rebuild, 5 other */
+UWORD g_hwProfN[3];
+
+
+ULONG hwRasterStamp(void) {
+	UWORD before, after, y;
+	do {
+		before = g_sTimerManager.uwFrameCounter;
+		y = getRayPos().bfPosY;
+		after = g_sTimerManager.uwFrameCounter;
+	} while(before != after || y < 8);
+	return (ULONG)after * 312 + y;
+}
+UWORD hwRasterDelta(ULONG start) {
+	ULONG end = hwRasterStamp();
+	return (UWORD)(end >= start ? end - start : 65536UL * 312 - start + end);
+}
+ULONG hwChipFree(void) { return AvailMem(MEMF_CHIP); }
+ULONG hwOtherFree(void) { return AvailMem(MEMF_ANY) - AvailMem(MEMF_CHIP); }
+
+/* ------------------------------------------------------------------ assets */
+
+const UBYTE *hwSprites(UBYTE flipped) { return s_sprites[flipped & 1].data; }
+const UBYTE *hwFont(void) { return s_font.data; }
+const UBYTE *hwFontW(void) { return s_fontW; }
+const UBYTE *hwTileMaskW(UBYTE set) { return s_tileW[set & 1]; }
+const UBYTE *hwTileMask(UBYTE set) { return s_tmasks[set % 3].data; }
+const UBYTE *hwImage(const char *name, ULONG *size) {
+	for(UBYTE i = 0; i < 8; ++i) {
+		if(s_images[i].data && !strcmp(s_imageNames[i], name)) {
+			if(size) {
+				*size = s_images[i].size;
+			}
+			return s_images[i].data;
+		}
+	}
+	return 0;
+}
+
+/* ------------------------------------------------------------------ blitter helpers */
+
+/* minterm for D = f(A,B,C); A = shape (constant 1 + word masks), B = tile opacity, C = destination */
+static UBYTE makeMinterm(UBYTE penBit, UBYTE behind) {
+	UBYTE m = 0;
+	for(UBYTE idx = 0; idx < 8; ++idx) {
+		UBYTE a = (idx >> 2) & 1, b = (idx >> 1) & 1, c = idx & 1;
+		UBYTE d;
+		if(behind) {
+			UBYTE cover = a && !b;
+			d = penBit ? (c | cover) : (c && !cover);
+		}
+		else {
+			d = a ? penBit : c;
+		}
+		m |= d << idx;
+	}
+	return m;
+}
+
+static void clearBitmapRect(tBitMap *bm, UWORD xw0, UWORD xw1, UWORD y0, UWORD y1) {
+	/* interleaved: rows*depth lines of (xw1-xw0+1) words; BLTSIZE height <= 1024 lines */
+	UWORD words = xw1 - xw0 + 1;
+	UWORD rows = y1 - y0;
+	while(rows) {
+		UWORD chunk = rows > 200 ? 200 : rows;
+		blitWait();
+		g_pCustom->bltcon0 = USED | 0x00;
+		g_pCustom->bltcon1 = 0;
+		g_pCustom->bltafwm = g_pCustom->bltalwm = 0xFFFF;
+		g_pCustom->bltdmod = PLANE_ROW - 2 * words;
+		g_pCustom->bltdpt = bm->Planes[0] + (ULONG)y0 * STRIDE + xw0 * 2;
+		/* one blit covers chunk rows * BPP interleaved lines */
+		g_pCustom->bltsize = ((chunk * BPP) << 6) | words;
+		y0 += chunk;
+		rows -= chunk;
+	}
+}
+
+static void copyRect(tBitMap *src, tBitMap *dst, UWORD xw0, UWORD xw1, UWORD y0, UWORD y1) {
+	UWORD words = xw1 - xw0 + 1;
+	UWORD rows = y1 - y0;
+	while(rows) {
+		UWORD chunk = rows > 200 ? 200 : rows;
+		blitWait();
+		g_pCustom->bltcon0 = USEA | USED | 0xF0; /* D = A */
+		g_pCustom->bltcon1 = 0;
+		g_pCustom->bltafwm = g_pCustom->bltalwm = 0xFFFF;
+		g_pCustom->bltamod = g_pCustom->bltdmod = PLANE_ROW - 2 * words;
+		g_pCustom->bltapt = src->Planes[0] + (ULONG)y0 * STRIDE + xw0 * 2;
+		g_pCustom->bltdpt = dst->Planes[0] + (ULONG)y0 * STRIDE + xw0 * 2;
+		g_pCustom->bltsize = ((chunk * BPP) << 6) | words;
+		y0 += chunk;
+		rows -= chunk;
+	}
+}
+
+/* ------------------------------------------------------------------ pages / dirty rects */
+
+static Page *pageOf(tBitMap *bm) {
+	return s_pages[0].bm == bm ? &s_pages[0] : &s_pages[1];
+}
+
+static void addDirty(WORD x0, WORD y0, WORD x1, WORD y1) {
+	/* bitmap pixel coordinates, [x0,x1) x [y0,y1) */
+	if(x0 < 0) x0 = 0;
+	if(y0 < 0) y0 = 0;
+	if(x1 > WIDTH) x1 = WIDTH;
+	if(y1 > HEIGHT) y1 = HEIGHT;
+	if(x1 <= x0 || y1 <= y0 || s_page->full) {
+		return;
+	}
+	UWORD xw0 = x0 >> 4, xw1 = (x1 - 1) >> 4;
+	/* merge with a recent rectangle when it overlaps or touches */
+	UWORD from = s_page->nDirty > 6 ? s_page->nDirty - 6 : 0;
+	for(UWORD i = s_page->nDirty; i-- > from;) {
+		Dirty *d = &s_page->dirty[i];
+		if(xw0 <= (UWORD)(d->xw1 + 1) && xw1 + 1 >= d->xw0 && y0 <= (WORD)d->y1 && y1 >= (WORD)d->y0) {
+			UWORD nx0 = xw0 < d->xw0 ? xw0 : d->xw0, nx1 = xw1 > d->xw1 ? xw1 : d->xw1;
+			UWORD ny0 = y0 < (WORD)d->y0 ? y0 : d->y0, ny1 = y1 > (WORD)d->y1 ? y1 : d->y1;
+			/* avoid blowing up: only merge when the union stays reasonably tight */
+			ULONG areaNew = (ULONG)(nx1 - nx0 + 1) * (ny1 - ny0);
+			ULONG areaOld = (ULONG)(d->xw1 - d->xw0 + 1) * (d->y1 - d->y0) +
+				(ULONG)(xw1 - xw0 + 1) * (y1 - y0);
+			if(areaNew <= areaOld * 2) {
+				d->xw0 = nx0; d->xw1 = nx1; d->y0 = ny0; d->y1 = ny1;
+				return;
+			}
+		}
+	}
+	if(s_page->nDirty >= MAX_DIRTY) {
+		s_page->full = 1;
+		return;
+	}
+	Dirty *d = &s_page->dirty[s_page->nDirty++];
+	d->xw0 = xw0; d->xw1 = xw1; d->y0 = y0; d->y1 = y1;
+}
+
+void hwFrameBegin(UBYTE base) {
+	ULONG t0 = hwRasterStamp();
+	tBitMap *bm = s_buffer->pBack;
+	s_page = pageOf(bm);
+	if(base == HW_BASE_PRISTINE) {
+		if(s_page->full || s_page->base != HW_BASE_PRISTINE || s_page->gen != s_gen) {
+			copyRect(s_pristine, bm, 0, WIDTH / 16 - 1, 0, HEIGHT);
+		}
+		else {
+			for(UWORD i = 0; i < s_page->nDirty; ++i) {
+				Dirty *d = &s_page->dirty[i];
+				copyRect(s_pristine, bm, d->xw0, d->xw1, d->y0, d->y1);
+			}
+		}
+	}
+	else {
+		if(s_page->full || s_page->base != HW_BASE_BLACK) {
+			clearBitmapRect(bm, 0, WIDTH / 16 - 1, 0, HEIGHT);
+		}
+		else {
+			for(UWORD i = 0; i < s_page->nDirty; ++i) {
+				Dirty *d = &s_page->dirty[i];
+				clearBitmapRect(bm, d->xw0, d->xw1, d->y0, d->y1);
+			}
+		}
+	}
+	s_page->nDirty = 0;
+	s_page->full = 0;
+	s_page->base = base;
+	s_page->gen = s_gen;
+	s_nDyn = 0;
+	s_dim = 0;
+	s_frameActive = 1;
+	g_hwProf[0] += hwRasterDelta(t0);
+}
+
+UBYTE hwFrameActive(void) { return s_frameActive; }
+void hwWaitFrame(void) { vPortWaitForEnd(s_vport); }
+
+static UWORD dimWord(UWORD c) {
+	if(!s_dim) {
+		return c;
+	}
+	UWORD k = 255 - s_dim;
+	UWORD r = (((c >> 8) & 15) * k + 127) / 255, g = (((c >> 4) & 15) * k + 127) / 255, b = ((c & 15) * k + 127) / 255;
+	return (r << 8) | (g << 4) | b;
+}
+
+void hwDim(UBYTE amount) { s_dim = amount; }
+
+void hwFramePresent(void) {
+	if(!s_frameActive) {
+		return;
+	}
+	ULONG t0 = hwRasterStamp();
+	for(UBYTE i = 0; i < 16; ++i) {
+		s_vport->pPalette[i] = dimWord(s_roomPal[i]);
+		s_vport->pPalette[16 + i] = dimWord(i < s_nDyn ? s_dynPal[i] : 0);
+	}
+	blitWait();
+	viewProcessManagers(s_view);
+	copProcessBlocks();
+	vPortWaitForEnd(s_vport);
+	/* the palette registers are only written by viewLoad: do it now, in the vertical blank that
+	 * precedes the first frame showing the page we just finished (flip + colours change together) */
+	viewUpdateGlobalPalette(s_view);
+	s_frameActive = 0;
+	g_hwProf[1] += hwRasterDelta(t0);
+}
+
+/* ------------------------------------------------------------------ colours */
+
+UBYTE hwPen(UBYTE r, UBYTE g, UBYTE b) {
+	UWORD rgb = (((r + 8) / 17) << 8) | (((g + 8) / 17) << 4) | ((b + 8) / 17);
+	for(UBYTE i = 0; i < 16; ++i) {
+		if(s_roomPal[i] == rgb) {
+			return i;
+		}
+	}
+	for(UBYTE i = 0; i < s_nDyn; ++i) {
+		if(s_dynPal[i] == rgb) {
+			return 16 + i;
+		}
+	}
+	if(s_nDyn < 16) {
+		s_dynPal[s_nDyn] = rgb;
+		return 16 + s_nDyn++;
+	}
+	/* out of slots: nearest existing colour */
+	ULONG best = 0xFFFFFFFF;
+	UBYTE bestPen = 16;
+	for(UBYTE i = 0; i < 32; ++i) {
+		UWORD c = i < 16 ? s_roomPal[i] : s_dynPal[i - 16];
+		WORD dr = (WORD)((c >> 8) & 15) - (WORD)((rgb >> 8) & 15);
+		WORD dg = (WORD)((c >> 4) & 15) - (WORD)((rgb >> 4) & 15);
+		WORD db = (WORD)(c & 15) - (WORD)(rgb & 15);
+		ULONG d = (ULONG)(dr * dr + dg * dg + db * db);
+		if(d < best) {
+			best = d;
+			bestPen = i;
+		}
+	}
+	return bestPen;
+}
+
+/* ------------------------------------------------------------------ primitives */
+
+static inline void applyPen(UBYTE *d[BPP], UBYTE pen, UBYTE m) {
+	for(UBYTE p = 0; p < BPP; ++p) {
+		if(pen & (1 << p)) {
+			*d[p] |= m;
+		}
+		else {
+			*d[p] &= (UBYTE)~m;
+		}
+	}
+}
+
+/* paint mask byte m at bitmap row y, byte column bx, honouring "behind" */
+static inline void paintByte(UWORD y, UWORD bx, UBYTE m, UBYTE pen, UBYTE behind) {
+	if(behind) {
+		m &= (UBYTE)~s_tmask[(ULONG)y * PLANE_ROW + bx];
+	}
+	if(!m) {
+		return;
+	}
+	UBYTE *row = s_page->bm->Planes[0] + (ULONG)y * STRIDE + bx;
+	if(pen & 1) row[0] |= m; else row[0] &= (UBYTE)~m;
+	if(pen & 2) row[PLANE_ROW] |= m; else row[PLANE_ROW] &= (UBYTE)~m;
+	if(pen & 4) row[2 * PLANE_ROW] |= m; else row[2 * PLANE_ROW] &= (UBYTE)~m;
+	if(pen & 8) row[3 * PLANE_ROW] |= m; else row[3 * PLANE_ROW] &= (UBYTE)~m;
+	if(pen & 16) row[4 * PLANE_ROW] |= m; else row[4 * PLANE_ROW] &= (UBYTE)~m;
+}
+
+static void fillCpu(WORD bx0, WORD by0, WORD bx1, WORD by1, UBYTE pen, UBYTE behind) {
+	blitWait();
+	for(WORD y = by0; y < by1; ++y) {
+		for(WORD byteX = bx0 >> 3; byteX <= (bx1 - 1) >> 3; ++byteX) {
+			WORD s = bx0 - byteX * 8, e = bx1 - byteX * 8;
+			if(s < 0) s = 0;
+			if(e > 8) e = 8;
+			UBYTE cov = (UBYTE)((0xFF >> s) & ~(0xFF >> e));
+			paintByte((UWORD)y, (UWORD)byteX, cov, pen, behind);
+		}
+	}
+}
+
+static void fillBlit(WORD bx0, WORD by0, WORD bx1, WORD by1, UBYTE pen, UBYTE behind) {
+	UWORD xw0 = bx0 >> 4, xw1 = (bx1 - 1) >> 4, words = xw1 - xw0 + 1;
+	UWORD first = 0xFFFF >> (bx0 & 15);
+	UWORD lastBits = bx1 - xw1 * 16; /* 1..16 pixels used in the last word */
+	UWORD last = (UWORD)(0xFFFF << (16 - lastBits));
+	UWORD h = by1 - by0;
+	ULONG offs = (ULONG)by0 * STRIDE + xw0 * 2;
+	while(h) {
+		UWORD chunk = h > 1000 ? 1000 : h;
+		for(UBYTE p = 0; p < BPP; ++p) {
+			UBYTE bit = (pen >> p) & 1;
+			blitWait();
+			g_pCustom->bltcon0 = USEC | USED | (behind ? USEB : 0) | s_minterm[bit][behind];
+			g_pCustom->bltcon1 = 0;
+			g_pCustom->bltafwm = first;
+			g_pCustom->bltalwm = last;
+			g_pCustom->bltadat = 0xFFFF;
+			g_pCustom->bltbdat = bit ? 0xFFFF : 0;
+			g_pCustom->bltcmod = g_pCustom->bltdmod = STRIDE - 2 * words;
+			g_pCustom->bltbmod = PLANE_ROW - 2 * words;
+			g_pCustom->bltbpt = s_tmask + (ULONG)by0 * PLANE_ROW + xw0 * 2;
+			g_pCustom->bltcpt = g_pCustom->bltdpt = s_page->bm->Planes[p] + offs;
+			g_pCustom->bltsize = (chunk << 6) | words;
+		}
+		/* NOTE: the interleaved destination advances STRIDE per row; the next chunk starts below */
+		by0 += chunk;
+		offs += (ULONG)chunk * STRIDE;
+		h -= chunk;
+	}
+}
+
+void hwFill(WORD x, WORD y, WORD w, WORD h, UBYTE pen, UBYTE behind) {
+	if(!s_frameActive) {
+		return;
+	}
+	ULONG t0 = hwRasterStamp();
+	++g_hwProfN[0];
+	WORD x1 = x + w, y1 = y + h;
+	if(x < 0) x = 0;
+	if(y < 0) y = 0;
+	if(x1 > GAME_W) x1 = GAME_W;
+	if(y1 > GAME_H) y1 = GAME_H;
+	if(x1 <= x || y1 <= y) {
+		return;
+	}
+	WORD bx0 = x + MARGIN, by0 = y + 8, bx1 = x1 + MARGIN, by1 = y1 + 8;
+	addDirty(bx0, by0, bx1, by1);
+	if((bx1 - bx0) < 24 && (by1 - by0) < 16) {
+		fillCpu(bx0, by0, bx1, by1, pen, behind);
+	}
+	else {
+		fillBlit(bx0, by0, bx1, by1, pen, behind);
+	}
+	g_hwProf[2] += hwRasterDelta(t0);
+}
+
+void hwPixel(WORD x, WORD y, UBYTE pen, UBYTE behind) {
+	hwFill(x, y, 1, 1, pen, behind);
+}
+
+/* up to 8 source bits starting at bit position pos (MSB first); pos may be negative (zeros) */
+static inline UBYTE fetch8(const UBYTE *row, WORD pos) {
+	if(pos < 0) {
+		if(pos <= -8) {
+			return 0;
+		}
+		return (UBYTE)(row[0] >> (-pos));
+	}
+	UWORD q = pos >> 3, sh = pos & 7;
+	return (UBYTE)((((UWORD)row[q] << 8) | row[q + 1]) >> (8 - sh));
+}
+
+void hwMask(const UBYTE *mask, UWORD rowBytes, UWORD srcX, UWORD srcY, UWORD w, UWORD h,
+	WORD dx, WORD dy, UBYTE scale, UBYTE pen, UBYTE behind) {
+	if(!s_frameActive || !w || !h) {
+		return;
+	}
+	ULONG t0 = hwRasterStamp();
+	++g_hwProfN[1];
+	if(scale < 1) scale = 1;
+	UWORD W = w * scale, H = h * scale;
+	if(W > 480) {
+		return;
+	}
+	WORD destX0 = dx + MARGIN;
+	if(destX0 + (WORD)W <= 0 || destX0 >= WIDTH || dy + (WORD)H <= 0 || dy >= GAME_H) {
+		return;
+	}
+	addDirty(destX0, dy + 8, destX0 + W, dy + 8 + H);
+	blitWait();
+	UBYTE tmp[64 + 2];
+	for(UWORD row = 0; row < H; ++row) {
+		WORD y = dy + (WORD)row;
+		if(y < 0 || y >= GAME_H) {
+			continue;
+		}
+		const UBYTE *src = mask + (ULONG)(srcY + row / scale) * rowBytes;
+		WORD srcBase = srcX;
+		if(scale > 1) {
+			memset(tmp, 0, sizeof(tmp));
+			UWORD i = 0;
+			for(UWORD sp = srcX; sp < srcX + w; ++sp) {
+				UBYTE on = src[sp >> 3] & (0x80 >> (sp & 7));
+				for(UBYTE r = 0; r < scale; ++r, ++i) {
+					if(on) {
+						tmp[i >> 3] |= 0x80 >> (i & 7);
+					}
+				}
+			}
+			src = tmp;
+			srcBase = 0;
+		}
+		WORD bx0 = destX0 < 0 ? 0 : destX0;
+		WORD bx1 = destX0 + (WORD)W > WIDTH ? WIDTH : destX0 + (WORD)W;
+		for(WORD byteX = bx0 >> 3; byteX <= (bx1 - 1) >> 3; ++byteX) {
+			WORD s = destX0 - byteX * 8, e = destX0 + (WORD)W - byteX * 8;
+			if(s < 0) s = 0;
+			if(e > 8) e = 8;
+			UBYTE cov = (UBYTE)((0xFF >> s) & ~(0xFF >> e));
+			UBYTE m = fetch8(src, srcBase + (byteX * 8 - destX0)) & cov;
+			paintByte((UWORD)(y + 8), (UWORD)byteX, m, pen, behind);
+		}
+	}
+	g_hwProf[3] += hwRasterDelta(t0);
+}
+
+UBYTE hwMaskBlit(const UBYTE *mask, UWORD rowBytes, UWORD w, UWORD h, WORD dx, WORD dy, UBYTE pen, UBYTE behind) {
+	if(!s_frameActive) {
+		return 1;
+	}
+	WORD bx = dx + MARGIN, by = dy + 8;
+	UWORD shift = bx & 15;
+	UWORD srcWords = rowBytes >> 1;
+	UWORD words = srcWords + (shift ? 1 : 0);
+	WORD x0 = bx & ~15;
+	if(bx < 0 || x0 + (WORD)(words * 16) > WIDTH || by < 0 || by + (WORD)h > HEIGHT) {
+		return 0;
+	}
+	ULONG t0 = hwRasterStamp();
+	++g_hwProfN[1];
+	addDirty(bx, by, bx + w, by + h);
+	ULONG offs = (ULONG)by * STRIDE + (x0 >> 3);
+	UWORD alwm = shift ? 0 : 0xFFFF;
+	for(UBYTE p = 0; p < BPP; ++p) {
+		UBYTE bit = (pen >> p) & 1;
+		blitWait();
+		g_pCustom->bltcon0 = (shift << 12) | USEA | USEC | USED | (behind ? USEB : 0) | s_minterm[bit][behind];
+		g_pCustom->bltcon1 = 0;
+		g_pCustom->bltafwm = 0xFFFF;
+		g_pCustom->bltalwm = alwm;
+		g_pCustom->bltamod = (WORD)rowBytes - (WORD)(words * 2);
+		g_pCustom->bltbmod = PLANE_ROW - words * 2;
+		g_pCustom->bltcmod = g_pCustom->bltdmod = STRIDE - words * 2;
+		g_pCustom->bltapt = (APTR)mask;
+		g_pCustom->bltbpt = s_tmask + (ULONG)by * PLANE_ROW + (x0 >> 3);
+		g_pCustom->bltcpt = g_pCustom->bltdpt = s_page->bm->Planes[p] + offs;
+		g_pCustom->bltsize = (h << 6) | words;
+	}
+	g_hwProf[3] += hwRasterDelta(t0);
+	return 1;
+}
+
+void hwPlanar(const UBYTE *pixels, UWORD w, UWORD h, WORD dx, WORD dy) {
+	/* rows: plane 0..3, each w/8 bytes (rows padded to 16 px). Colours = palette entries 0-15. */
+	if(!s_frameActive) {
+		return;
+	}
+	UWORD rowBytes = ((w + 15) & ~15) >> 3;
+	addDirty(dx + MARGIN, dy + 8, dx + MARGIN + w, dy + 8 + h);
+	blitWait();
+	for(UWORD row = 0; row < h; ++row) {
+		WORD y = dy + (WORD)row;
+		if(y < 0 || y >= GAME_H) {
+			continue;
+		}
+		const UBYTE *src = pixels + (ULONG)row * rowBytes * 4;
+		for(UWORD bxs = 0; bxs < rowBytes; ++bxs) {
+			WORD destPix = dx + MARGIN + bxs * 8;
+			if(destPix < 0 || destPix + 8 > WIDTH || (destPix & 7)) {
+				continue; /* only byte-aligned images are supported (the minimap is placed on 8) */
+			}
+			UBYTE *drow = s_page->bm->Planes[0] + (ULONG)(y + 8) * STRIDE + (destPix >> 3);
+			for(UBYTE p = 0; p < 4; ++p) {
+				drow[p * PLANE_ROW] = src[p * rowBytes + bxs];
+			}
+			drow[4 * PLANE_ROW] = 0;
+		}
+	}
+}
+
+/* ------------------------------------------------------------------ room graphics / pristine */
+
+UWORD hwRoomId(void) { return s_roomId; }
+
+void hwSetRoom(UWORD id) {
+	s_roomId = id;
+	s_record = s_gfx.data + be32(s_gfx.data + 8 + (ULONG)id * 4);
+	const UBYTE *tiles = s_tiles[s_record[1]].data + 8;
+	UWORD count = be16(s_record + 8);
+	for(UWORD i = 0; i < TILE_LIMIT; ++i) {
+		s_tilePtr[i] = tiles; /* variant 0: blank */
+	}
+	for(UWORD i = 0; i < count; ++i) {
+		const UBYTE *pair = s_record + RG_FIXED + i * 4;
+		s_tilePtr[be16(pair)] = tiles + (ULONG)be16(pair + 2) * 40;
+	}
+	for(UBYTE i = 0; i < 16; ++i) {
+		s_roomPal[i] = be16(s_record + 12 + i * 2);
+	}
+}
+
+#define TB(p, r) "move.b (%0)+," #r "*240+" #p "*48(%1)\n\t"
+#define TP(p) TB(p, 0) TB(p, 1) TB(p, 2) TB(p, 3) TB(p, 4) TB(p, 5) TB(p, 6) TB(p, 7)
+_Static_assert(STRIDE == 240 && PLANE_ROW == 48, "tile asm offsets");
+
+void hwRebuildPristine(const UWORD *cells) {
+	/* display DMA off: with five lores planes the bitmap fetch steals most of the bus */
+	g_pCustom->dmacon = DMAF_RASTER;
+	blitWait();
+	clearBitmapRect(s_pristine, 0, WIDTH / 16 - 1, 0, HEIGHT);
+	blitWait();
+	memset(s_tmask, 0, (ULONG)HEIGHT * PLANE_ROW);
+	if(s_record) {
+		UBYTE *pRow = s_pristine->Planes[0] + 8 * STRIDE + MARGIN / 8;
+		UBYTE *mRow = s_tmask + 8 * PLANE_ROW + MARGIN / 8;
+		const UWORD *c = cells;
+		for(UWORD ty = 0; ty < 30; ++ty, pRow += 8 * STRIDE, mRow += 8 * PLANE_ROW) {
+			UBYTE *dst = pRow;
+			UBYTE *mdst = mRow;
+			for(UWORD tx = 0; tx < 40; ++tx, ++dst, ++mdst) {
+				UWORD tile = *c++;
+				if(!tile || tile >= TILE_LIMIT) {
+					continue;
+				}
+				const UBYTE *src = s_tilePtr[tile];
+				mdst[0 * PLANE_ROW] = src[32];
+				mdst[1 * PLANE_ROW] = src[33];
+				mdst[2 * PLANE_ROW] = src[34];
+				mdst[3 * PLANE_ROW] = src[35];
+				mdst[4 * PLANE_ROW] = src[36];
+				mdst[5 * PLANE_ROW] = src[37];
+				mdst[6 * PLANE_ROW] = src[38];
+				mdst[7 * PLANE_ROW] = src[39];
+				__asm__ volatile(TP(0) TP(1) TP(2) TP(3) : "+a"(src) : "a"(dst) : "memory");
+			}
+		}
+	}
+	++s_gen;
+	if(!s_gen) {
+		s_gen = 1;
+	}
+	/* refresh both pages from the new layer (display is dark meanwhile) */
+	for(UBYTE i = 0; i < 2; ++i) {
+		copyRect(s_pristine, s_pages[i].bm, 0, WIDTH / 16 - 1, 0, HEIGHT);
+		s_pages[i].nDirty = 0;
+		s_pages[i].full = 0;
+		s_pages[i].base = HW_BASE_PRISTINE;
+		s_pages[i].gen = s_gen;
+	}
+	blitWait();
+	if(s_frameActive && s_page) {
+		/* the frame in progress continues on a clean page */
+		s_nDyn = 0;
+	}
+	for(UBYTE i = 0; i < 16; ++i) {
+		s_vport->pPalette[i] = s_roomPal[i];
+	}
+	g_pCustom->dmacon = DMAF_SETCLR | DMAF_RASTER;
+}
+
+/* ------------------------------------------------------------------ create / destroy */
+
+UBYTE hwCreate(void) {
+	s_chipBefore = AvailMem(MEMF_CHIP);
+	for(UBYTE b = 0; b < 2; ++b) {
+		for(UBYTE h = 0; h < 2; ++h) {
+			s_minterm[b][h] = makeMinterm(b, h);
+		}
+	}
+	if(!loadAsset(&s_gfx, "data/roomgfx.pak", MEMF_ANY) ||
+		!loadAsset(&s_tiles[0], "data/tiles0.bin", MEMF_ANY) ||
+		!loadAsset(&s_tiles[1], "data/tiles1.bin", MEMF_ANY) ||
+		!loadAsset(&s_tiles[2], "data/tiles2.bin", MEMF_ANY) ||
+		!loadAsset(&s_tmasks[0], "data/tilemask0.bin", MEMF_ANY) ||
+		!loadAsset(&s_tmasks[1], "data/tilemask1.bin", MEMF_ANY) ||
+		!loadAsset(&s_tmasks[2], "data/tilemask2.bin", MEMF_ANY) ||
+		!loadAsset(&s_sprites[0], "data/sprites.bin", MEMF_CHIP) ||
+		!loadAsset(&s_sprites[1], "data/flipsprites.bin", MEMF_CHIP) ||
+		!loadAsset(&s_font, "data/font.bin", MEMF_ANY)) {
+		return 1;
+	}
+	/* word-expanded 16 px wide masks for the blitter (8 px glyphs/tiles) */
+	s_fontW = memAlloc(256 * 16, MEMF_CHIP | MEMF_CLEAR);
+	s_tileW[0] = memAlloc(1200 * 16, MEMF_CHIP | MEMF_CLEAR);
+	s_tileW[1] = memAlloc(1200 * 16, MEMF_CHIP | MEMF_CLEAR);
+	if(!s_fontW || !s_tileW[0] || !s_tileW[1]) {
+		return 5;
+	}
+	for(UWORD g = 0; g < 256; ++g) {
+		for(UBYTE r = 0; r < 8; ++r) {
+			s_fontW[g * 16 + r * 2] = s_font.data[12 + g * 8 + r];
+		}
+	}
+	for(UBYTE set = 0; set < 2; ++set) {
+		UWORD count = be16(s_tmasks[set].data + 6);
+		if(count > 1200) {
+			count = 1200;
+		}
+		for(UWORD t = 0; t < count; ++t) {
+			for(UBYTE r = 0; r < 8; ++r) {
+				s_tileW[set][t * 16 + r * 2] = s_tmasks[set].data[12 + t * 8 + r];
+			}
+		}
+	}
+	/* optional V6IM images (missing ones are simply not drawn) */
+	{
+		static const char *const files[8] = {"data/teleporter.bin", "data/levelcomplete.bin",
+			"data/minimap.bin", "data/elephant.bin", "data/gamecomplete.bin",
+			"data/fliplevelcomplete.bin", "data/flipgamecomplete.bin", "data/ending.bin"};
+		for(UBYTE i = 0; i < 8; ++i) {
+			/* minimap/ending are planar (CPU path, any RAM); masks in chip for a later blitter path */
+			if(!loadAsset(&s_images[i], files[i], (i == 2 || i == 7) ? MEMF_ANY : MEMF_CHIP)) {
+				s_images[i].data = 0;
+			}
+		}
+	}
+	s_view = viewCreate(0, TAG_VIEW_GLOBAL_PALETTE, 1, TAG_VIEW_WINDOW_HEIGHT, HEIGHT, TAG_DONE);
+	if(!s_view) {
+		return 2;
+	}
+	s_vport = vPortCreate(0, TAG_VPORT_VIEW, s_view, TAG_VPORT_BPP, BPP,
+		TAG_VPORT_WIDTH, GAME_W, TAG_VPORT_HEIGHT, HEIGHT, TAG_DONE);
+	if(!s_vport) {
+		return 3;
+	}
+	s_buffer = simpleBufferCreate(0, TAG_SIMPLEBUFFER_VPORT, s_vport,
+		TAG_SIMPLEBUFFER_BOUND_WIDTH, WIDTH, TAG_SIMPLEBUFFER_BOUND_HEIGHT, HEIGHT,
+		TAG_SIMPLEBUFFER_BITMAP_FLAGS, BMF_CLEAR | BMF_INTERLEAVED,
+		TAG_SIMPLEBUFFER_IS_DBLBUF, 1, TAG_SIMPLEBUFFER_USE_X_SCROLLING, 0, TAG_DONE);
+	s_pristine = bitmapCreate(WIDTH, HEIGHT, BPP, BMF_CLEAR | BMF_INTERLEAVED);
+	s_tmask = memAlloc((ULONG)HEIGHT * PLANE_ROW, MEMF_CHIP | MEMF_CLEAR);
+	if(!s_buffer || !s_pristine || !s_tmask) {
+		return 4;
+	}
+	cameraSetCoord(s_buffer->pCamera, MARGIN, 0);
+	s_pages[0].bm = s_buffer->pBack;
+	s_pages[1].bm = s_buffer->pFront;
+	for(UBYTE i = 0; i < 2; ++i) {
+		s_pages[i].base = 255; /* force a full refresh on the first frame */
+	}
+	for(UBYTE i = 0; i < 32; ++i) {
+		s_vport->pPalette[i] = 0;
+	}
+	viewProcessManagers(s_view);
+	copProcessBlocks();
+	viewLoad(s_view);
+	s_ready = 1;
+	return 0;
+}
+
+void hwDestroy(void) {
+	if(s_view) {
+		blitWait();
+		viewLoad(0);
+	}
+	if(s_tmask) {
+		memFree(s_tmask, (ULONG)HEIGHT * PLANE_ROW);
+		s_tmask = 0;
+	}
+	if(s_pristine) {
+		bitmapDestroy(s_pristine);
+		s_pristine = 0;
+	}
+	if(s_view) {
+		viewDestroy(s_view);
+		s_view = 0;
+	}
+	for(UBYTE i = 0; i < 10; ++i) {
+		freeAsset(&s_images[i]);
+	}
+	if(s_fontW) memFree(s_fontW, 256 * 16);
+	if(s_tileW[0]) memFree(s_tileW[0], 1200 * 16);
+	if(s_tileW[1]) memFree(s_tileW[1], 1200 * 16);
+	freeAsset(&s_font);
+	freeAsset(&s_sprites[0]);
+	freeAsset(&s_sprites[1]);
+	for(UBYTE i = 0; i < 3; ++i) {
+		freeAsset(&s_tiles[i]);
+		freeAsset(&s_tmasks[i]);
+	}
+	freeAsset(&s_gfx);
+	s_ready = 0;
+}

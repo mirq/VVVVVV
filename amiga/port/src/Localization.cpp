@@ -35,6 +35,11 @@ static void ensure_init(void)
     langmeta.active = true;
     langmeta.code = "en";
     langmeta.nativename = "English";
+    langmeta.credit = "";
+    langmeta.action_hint = "Press Space, Z, or V to select";
+    langmeta.gamepad_hint = "Press {button} to select";
+    langmeta.menu_select = "[ {label} ]";
+    langmeta.menu_select_tight = "[{label}]";
     langmeta.autowordwrap = true;
     langmeta.toupper = true;
     langmeta.toupper_i_dot = false;

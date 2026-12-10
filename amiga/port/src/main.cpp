@@ -2,6 +2,7 @@
 
 extern "C" void vvv_name_texture(SDL_Texture*, const char*);
 #include "ButtonGlyphs.h"
+extern "C" void vvv_perf_mark(int what);
 #include "CustomLevels.h"
 #include "DeferCallbacks.h"
 #include "Editor.h"
@@ -297,7 +298,9 @@ static enum LoopCode loop_run_active_funcs(void)
 
         if (implfunc->type != Func_null && implfunc->func != NULL)
         {
+            vvv_perf_mark(100 + *active_func_index);
             implfunc->func();
+            vvv_perf_mark(200 + *active_func_index);
         }
 
         index_code = increment_func_index();
@@ -365,7 +368,7 @@ SDL_NORETURN void VVV_exit(const int exit_code)
 
 
 /* ---- port entry points (called by host_main.cpp / the Amiga main loop) ---- */
-bool vvv_port_init(void)
+extern "C" bool vvv_port_init(void)
 {
     vlog_init();
     if (!FILESYSTEM_init(NULL, NULL, NULL, NULL, NULL))
@@ -446,6 +449,9 @@ bool vvv_port_init(void)
         vvv_name_texture(graphics.titlebg.texture, "titlebg");
     }
 
+#ifdef VVV_AMIGA
+    game.skipfakeload = true; /* the fake loading screen is ~9 full-screen fills: far too slow on a 68000 */
+#endif
     if (game.skipfakeload)
         game.gamestate = TITLEMODE;
     if (game.slowdown == 0) game.slowdown = 30;
@@ -543,8 +549,9 @@ bool vvv_port_init(void)
 
 /* One logic tick. Equivalent to one pass of the original deltaloop's
  * "while (accumulator >= timestep)" body followed by its render step. */
-void vvv_port_tick(bool render)
+extern "C" void vvv_port_tick(bool render)
 {
+    vvv_perf_mark(0);
     enum IndexCode index_code = increment_func_index();
     if (index_code == Index_end)
     {
@@ -552,6 +559,7 @@ void vvv_port_tick(bool render)
     }
     graphics.renderfixedpost();
     fixedloop();
+    vvv_perf_mark(1);
     graphics.alpha = 1;
     if (render && active_func_index != NULL && *active_func_index != -1 && active_funcs != NULL)
     {
@@ -560,13 +568,16 @@ void vvv_port_tick(bool render)
         {
             graphics.clear();
             graphics.set_render_target(graphics.gameTexture);
+            vvv_perf_mark(115);
             implfunc->func();
+            vvv_perf_mark(215);
             gameScreen.RenderPresent();
         }
     }
+    vvv_perf_mark(2);
 }
 
-void vvv_port_shutdown(void) { cleanup(); }
+extern "C" void vvv_port_shutdown(void) { cleanup(); }
 
 static enum LoopCode loop_begin(void)
 {

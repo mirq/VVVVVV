@@ -2693,6 +2693,9 @@ void Graphics::drawbackground( int t )
 
 void Graphics::updatebackground(int t)
 {
+#ifdef VVV_AMIGA
+    if (t >= 3) return; /* warp backgrounds: Phase 5 */
+#endif
     switch (t)
     {
     case 1:
@@ -2987,6 +2990,10 @@ void Graphics::drawtowerbackground(const TowerBG& bg_obj)
 
 void Graphics::updatetowerbackground(TowerBG& bg_obj)
 {
+#ifdef VVV_AMIGA
+    /* scrolling tile backgrounds (title, tower) are Phase 5; drawing 1280 tiles per tick is far too slow */
+    return;
+#endif
     if (bg_obj.bypos < 0) bg_obj.bypos += 120 * 8;
 
     SDL_Texture* target = SDL_GetRenderTarget(gameScreen.m_renderer);
@@ -3814,11 +3821,26 @@ bool Graphics::checktexturesize(
     return true;
 }
 
+#ifdef VVV_AMIGA
+extern "C" SDL_Surface* vvv_sprite_surface(int flipped, int idx);
+#endif
+
 static void make_array(
     SDL_Surface** tilesheet,
     std::vector<SDL_Surface*>& vector,
-    const int tile_square
+    const int tile_square,
+    const bool flipped = false
 ) {
+#ifdef VVV_AMIGA
+    /* Amiga: sprite "surfaces" are views of the baked 1bpp masks (collision only); no pixel copies */
+    for (int idx = 0; idx < 192; idx++)
+    {
+        vector.push_back(vvv_sprite_surface(flipped, idx));
+    }
+    (void) tile_square;
+    (void) tilesheet;
+    return;
+#endif
     int j;
     for (j = 0; j < (*tilesheet)->h / tile_square; j++)
     {
@@ -3851,7 +3873,7 @@ bool Graphics::reloadresources(void)
     destroy();
 
     make_array(&grphx.im_sprites_surf, sprites_surf, 32);
-    make_array(&grphx.im_flipsprites_surf, flipsprites_surf, 32);
+    make_array(&grphx.im_flipsprites_surf, flipsprites_surf, 32, true);
 
     images[IMAGE_LEVELCOMPLETE] = grphx.im_image0;
     images[IMAGE_MINIMAP] = grphx.im_image1;

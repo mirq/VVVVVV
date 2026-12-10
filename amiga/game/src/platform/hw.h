@@ -1,0 +1,70 @@
+/* Amiga display + drawing primitives for the retained-mode renderer (see sdl_amiga.cpp).
+ * 384x256x5 interleaved pages (game area at x+32, y+8), a pristine copy holding the room's tile
+ * layer, a 1-plane tile-opacity mask, and dynamic colour slots 16-31. Coordinates passed to the
+ * hwXxx drawing calls are GAME coordinates: x 0..319, y 0..239. */
+#ifndef VVV_HW_H
+#define VVV_HW_H
+
+#include <ace/types.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define HW_BASE_PRISTINE 0 /* frame starts as the room's tile layer */
+#define HW_BASE_BLACK 1    /* frame starts black (title, menus, map) */
+
+UBYTE hwCreate(void);   /* 0 = ok. Loads data/*.bin, creates view + pages. */
+void hwDestroy(void);
+
+/* Assets (valid after hwCreate) */
+const UBYTE *hwSprites(UBYTE flipped); /* V6MS, 192 frames 32x32 */
+const UBYTE *hwFont(void);             /* V6MS, 256 frames 8x8 */
+const UBYTE *hwTileMask(UBYTE set);    /* V6TM (set 0..2) */
+/* V6IM image by name ("teleporter", "levelcomplete", ...), or 0. */
+const UBYTE *hwImage(const char *name, ULONG *size);
+
+/* Room graphics: palette, tile variants and remap for roompack entry `id`. */
+void hwSetRoom(UWORD id);
+UWORD hwRoomId(void);
+/* Rebuilds the pristine tile layer + opacity mask from cells (1200 entries: original tile id, 0 = none)
+ * and refreshes both pages. Blanks the display for the duration. */
+void hwRebuildPristine(const UWORD *cells);
+
+/* Frame handling */
+void hwFrameBegin(UBYTE base);
+UBYTE hwFrameActive(void);
+void hwWaitFrame(void); /* wait for the next vertical blank */
+void hwFramePresent(void);
+void hwDim(UBYTE amount); /* 0..255: whole-screen fade towards black (palette scaling) */
+
+/* Colours: returns a pen (palette index) for an RGB (8-bit channels). Valid for this frame only. */
+UBYTE hwPen(UBYTE r, UBYTE g, UBYTE b);
+
+/* Primitives. `behind` = draw only where the tile layer is transparent. */
+void hwFill(WORD x, WORD y, WORD w, WORD h, UBYTE pen, UBYTE behind);
+void hwPixel(WORD x, WORD y, UBYTE pen, UBYTE behind);
+/* Blitter mask draw. `mask` must be in CHIP RAM, word aligned, rowBytes a multiple of 2, source
+ * x offset 0 and `w` <= rowBytes*8. Returns 0 (and draws nothing) if the destination is not fully
+ * inside the bitmap; the caller then falls back to hwMask. */
+UBYTE hwMaskBlit(const UBYTE *mask, UWORD rowBytes, UWORD w, UWORD h, WORD dx, WORD dy, UBYTE pen, UBYTE behind);
+/* word-expanded (16 px wide rows, chip) copies of the 8x8 font and tile masks for hwMaskBlit */
+const UBYTE *hwFontW(void);              /* glyph g at +g*16 */
+const UBYTE *hwTileMaskW(UBYTE set);     /* tile t at +t*16, set 0/1 */
+/* 1bpp mask (rowBytes per row), source rect srcX/srcY/w/h, integer scale >= 1. */
+void hwMask(const UBYTE *mask, UWORD rowBytes, UWORD srcX, UWORD srcY, UWORD w, UWORD h,
+	WORD dx, WORD dy, UBYTE scale, UBYTE pen, UBYTE behind);
+/* 4bpp planar image (V6IM kind 1): rows of 4 plane words; copies colours as palette entries 0-15. */
+void hwPlanar(const UBYTE *pixels, UWORD w, UWORD h, WORD dx, WORD dy);
+
+/* Perf counters (PAL raster lines) */
+ULONG hwRasterStamp(void);
+UWORD hwRasterDelta(ULONG start);
+ULONG hwChipFree(void);
+ULONG hwOtherFree(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

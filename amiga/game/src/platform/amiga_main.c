@@ -1,0 +1,366 @@
+/* VVVVVV on the A500: ACE generic main glue. The original game logic runs one tick per two PAL frames
+ * (25 Hz); the retained-mode renderer (sdl_amiga.cpp + hw.c) paints on the back page during the tick
+ * and the page flips when the game presents. OS policy: the OS stays ALIVE (no systemUnuse): music
+ * streams from disk through ACE's file API. */
+#include <ace/generic/main.h>
+#include <ace/managers/key.h>
+#include <ace/managers/joy.h>
+#include <ace/utils/disk_file.h>
+#include <proto/exec.h>
+#include <proto/dos.h>
+#include <stdio.h>
+#include <string.h>
+#include "hw.h"
+#include "paula.h"
+#include "roompack.h"
+#include "prof.h"
+#include <bartman/gcc8_c_support.h>
+/* KPrintF goes to the serial port character by character with busy waits when not running
+ * under Bartman's UAE: a few lines per frame cost thousands of raster lines. Debug only. */
+#ifdef VVV_DEBUG_LOG
+#define DBG(...) KPrintF(__VA_ARGS__)
+#else
+#define DBG(...) do { } while(0)
+#endif
+
+/* C++ side (port/src/main.cpp, sdl_amiga.cpp) */
+extern UBYTE vvv_port_init(void);
+extern void vvv_port_tick(UBYTE render);
+extern void vvv_port_shutdown(void);
+extern void vvv_set_key(unsigned code, int down);
+
+UWORD vvvLastRoomId = 0xFFFF;
+
+/* Level classes are compiled with -Droompack_get=vvv_roompack_get: the last room requested while a room
+ * loads identifies its graphics record. Tower maps use roompack_load and keep the last room id. */
+const short *vvv_roompack_get(int id) {
+	vvvLastRoomId = (UWORD)id;
+	return roompack_get(id);
+}
+void vvv_roompack_load(int id, short *dst, unsigned long n) {
+	roompack_load(id, dst, n);
+}
+
+/* ---- audio hooks used by port/src/Music.cpp ---- */
+static UBYTE s_audio;
+void vvv_music_play(int song) {
+	if(!s_audio) {
+		return;
+	}
+	char path[40];
+	snprintf(path, sizeof(path), "data/music/%02d.v6m", song);
+	paulaMusicPlay(path); /* missing file: stay silent */
+}
+void vvv_music_stop(void) {
+	if(s_audio) {
+		paulaMusicStop();
+	}
+}
+void vvv_sfx_play(int sfx) {
+	if(s_audio) {
+		paulaSfxPlay((UBYTE)sfx, 64);
+	}
+}
+
+/* ---- perf (PAL raster lines) ---- */
+static ULONG s_tStart, s_tLogic;
+static UWORD s_logicLines, s_renderLines, s_tickLines, s_maxTick, s_ticks;
+static ULONG s_sumTick, s_sumLogic, s_sumRender;
+static UWORD s_lastTick, s_lastLogic, s_lastRender;
+#ifndef VVV_OVERLAY_DEFAULT
+#define VVV_OVERLAY_DEFAULT 0
+#endif
+static UBYTE s_overlay = VVV_OVERLAY_DEFAULT, s_f10Held;
+static UWORD s_overlayLines;
+static ULONG s_fnStart, s_fnSum[16];
+void vvv_perf_mark(int what) {
+	if(what >= 200) {
+		UWORD l = hwRasterDelta(s_fnStart);
+		if(what - 200 < 16) s_fnSum[what - 200] += l;
+		return;
+	}
+	if(what >= 100) {
+		s_fnStart = hwRasterStamp();
+		return;
+	}
+	if(what == 0) {
+		s_tStart = hwRasterStamp();
+	}
+	else if(what == 1) {
+		s_logicLines = hwRasterDelta(s_tStart);
+		s_tLogic = hwRasterStamp();
+	}
+	else {
+		s_renderLines = hwRasterDelta(s_tLogic);
+		s_tickLines = hwRasterDelta(s_tStart);
+		if(s_overlay) {
+			s_renderLines -= s_overlayLines < s_renderLines ? s_overlayLines : s_renderLines;
+			s_tickLines -= s_overlayLines < s_tickLines ? s_overlayLines : s_tickLines;
+		}
+		s_lastTick = s_tickLines; s_lastLogic = s_logicLines; s_lastRender = s_renderLines;
+		++s_ticks;
+		s_sumTick += s_tickLines; s_sumLogic += s_logicLines; s_sumRender += s_renderLines;
+		if(s_tickLines > s_maxTick) {
+			s_maxTick = s_tickLines;
+		}
+	}
+}
+
+static ULONG s_profShow[6];
+static UWORD s_lastKey;
+static UWORD s_profShowN[3];
+static void overlayLine(UWORD y, const char *line) {
+	const UBYTE *font = hwFont();
+	UBYTE pen = hwPen(255, 255, 0), bg = hwPen(0, 0, 0);
+	hwFill(0, y, 8 * (WORD)strlen(line) + 2, 10, bg, 0);
+	for(UWORD i = 0; line[i]; ++i) {
+		if(!hwMaskBlit(hwFontW() + (UBYTE)line[i] * 16, 2, 8, 8, 1 + i * 8, y + 1, pen, 0)) {
+			hwMask(font + 12 + (UBYTE)line[i] * 8, 1, 0, 0, 8, 8, 1 + i * 8, y + 1, 1, pen, 0);
+		}
+	}
+}
+static void drawOverlay(void) {
+	char line[48];
+	snprintf(line, sizeof(line), "L%u R%u T%u A%lu M%u", s_lastLogic, s_lastRender, s_lastTick,
+		s_ticks ? s_sumTick / s_ticks : 0UL, s_maxTick);
+	overlayLine(200, line);
+	/* renderer internals for the last frame: frame begin (restore), present, fills (count),
+	 * masks (count), texture copies total */
+	snprintf(line, sizeof(line), "B%lu P%lu F%lu/%u M%lu/%u C%lu", s_profShow[0], s_profShow[1],
+		s_profShow[2], s_profShowN[0], s_profShow[3], s_profShowN[1], s_profShow[5]);
+	overlayLine(210, line);
+	snprintf(line, sizeof(line), "PROF S%lu O%lu K%u", profSamples(), profOutside(), s_lastKey);
+	overlayLine(220, line);
+#ifdef VVV_PROFILE
+	{
+		/* top code addresses (ELF .text offsets, 16-byte buckets): map with prof_report.py --addr */
+		static unsigned long s_addr[12];
+		static unsigned short s_cnt[12];
+		static UWORD s_refresh;
+		if(++s_refresh >= 10) {
+			s_refresh = 0;
+			profTop(12, s_addr, s_cnt);
+		}
+		for(UWORD i = 0; i < 12; i += 3) {
+			snprintf(line, sizeof(line), "%05lx %3u %05lx %3u %05lx %3u", s_addr[i], s_cnt[i],
+				s_addr[i + 1], s_cnt[i + 1], s_addr[i + 2], s_cnt[i + 2]);
+			overlayLine(150 + i / 3 * 10, line);
+		}
+	}
+#endif
+}
+
+/* called from vvv_present() (C++): last chance to draw on the finished frame, then flip */
+extern ULONG g_hwProf[6]; extern UWORD g_hwProfN[3]; extern ULONG g_mallocCount, g_freeCount;
+void vvvPresent(void) {
+	{ static UWORD n; if(n < 8 || (n % 25) == 0) DBG("vvv: fn %ld %ld %ld %ld %ld %ld render=%ld\n", (long)s_fnSum[0], (long)s_fnSum[1], (long)s_fnSum[2], (long)s_fnSum[3], (long)s_fnSum[4], (long)s_fnSum[5], (long)s_fnSum[15]); memset(s_fnSum, 0, sizeof(s_fnSum)); DBG("vvv: malloc=%ld free=%ld\n", (long)g_mallocCount, (long)g_freeCount); g_mallocCount = g_freeCount = 0; DBG("vvv: prof begin=%ld present=%ld fill=%ld(%ld) mask=%ld(%ld) sdlcopy=%ld\n", (long)g_hwProf[0], (long)g_hwProf[1], (long)g_hwProf[2], (long)g_hwProfN[0], (long)g_hwProf[3], (long)g_hwProfN[1], (long)g_hwProf[5]); ++n; memcpy(s_profShow, g_hwProf, sizeof(s_profShow)); memcpy(s_profShowN, g_hwProfN, sizeof(s_profShowN)); memset(g_hwProf, 0, sizeof(g_hwProf)); memset(g_hwProfN, 0, sizeof(g_hwProfN)); }
+	{ static UWORD n; if(n < 12 || (n % 100) == 0) DBG("vvv: present #%ld active=%ld L%ld R%ld\n", (long)n, (long)hwFrameActive(), (long)s_logicLines, (long)s_renderLines); ++n; }
+	if(s_overlay && hwFrameActive()) {
+		/* keep the overlay's own cost out of the render figure */
+		ULONG t0 = hwRasterStamp();
+		drawOverlay();
+		s_overlayLines = hwRasterDelta(t0);
+	}
+	hwFramePresent();
+}
+
+/* ---- input ---- */
+typedef struct { UBYTE ace; UWORD sdl; } KeyMap;
+#define SDLK_LEFT_ 0x40000050u
+#define SDLK_RIGHT_ 0x4000004fu
+#define SDLK_UP_ 0x40000052u
+#define SDLK_DOWN_ 0x40000051u
+static const struct { UBYTE ace; ULONG sdl; } s_keys[] = {
+	{KEY_LEFT, SDLK_LEFT_}, {KEY_RIGHT, SDLK_RIGHT_}, {KEY_UP, SDLK_UP_}, {KEY_DOWN, SDLK_DOWN_},
+	{KEY_SPACE, 32}, {KEY_RETURN, 13}, {KEY_ESCAPE, 27}, {KEY_BACKSPACE, 8}, {KEY_TAB, 9},
+	{KEY_A, 'a'}, {KEY_B, 'b'}, {KEY_C, 'c'}, {KEY_D, 'd'}, {KEY_E, 'e'}, {KEY_F, 'f'}, {KEY_G, 'g'},
+	{KEY_H, 'h'}, {KEY_I, 'i'}, {KEY_J, 'j'}, {KEY_K, 'k'}, {KEY_L, 'l'}, {KEY_M, 'm'}, {KEY_N, 'n'},
+	{KEY_O, 'o'}, {KEY_P, 'p'}, {KEY_Q, 'q'}, {KEY_R, 'r'}, {KEY_S, 's'}, {KEY_T, 't'}, {KEY_U, 'u'},
+	{KEY_V, 'v'}, {KEY_W, 'w'}, {KEY_X, 'x'}, {KEY_Y, 'y'}, {KEY_Z, 'z'},
+};
+static void pollInput(void) {
+	keyProcess();
+	joyProcess();
+	for(UBYTE i = 0; i < sizeof(s_keys) / sizeof(s_keys[0]); ++i) {
+		vvv_set_key(s_keys[i].sdl, keyCheck(s_keys[i].ace));
+	}
+	/* joystick (port 2): directions = cursors, fire = flip/action (space), fire 2 = map (enter) */
+	if(joyCheck(JOY1_LEFT)) vvv_set_key(SDLK_LEFT_, 1);
+	if(joyCheck(JOY1_RIGHT)) vvv_set_key(SDLK_RIGHT_, 1);
+	if(joyCheck(JOY1_UP)) vvv_set_key(SDLK_UP_, 1);
+	if(joyCheck(JOY1_DOWN)) vvv_set_key(SDLK_DOWN_, 1);
+	if(joyCheck(JOY1_FIRE)) vvv_set_key(32, 1);
+	if(joyCheck(JOY1_FIRE2)) vvv_set_key(13, 1);
+}
+
+/* ---- startup ---- */
+static UBYTE *s_rooms;
+static ULONG s_roomsSize;
+static UBYTE s_hwReady, s_inputReady, s_gameReady;
+static ULONG s_nextTick;
+static ULONG s_chipAfter, s_otherAfter;
+
+static UBYTE loadRooms(void) {
+	tFile *f = diskFileOpen("data/rooms.pak", DISK_FILE_MODE_READ, 1);
+	if(!f) {
+		return 0;
+	}
+	s_roomsSize = (ULONG)fileGetSize(f);
+	s_rooms = memAlloc(s_roomsSize, MEMF_ANY);
+	UBYTE ok = s_rooms && fileReadBytes(f, s_rooms, s_roomsSize) == s_roomsSize;
+	fileClose(f);
+	return ok && roompack_init(s_rooms, s_roomsSize) == 0;
+}
+
+void genericCreate(void) {
+	ULONG chipBefore = AvailMem(MEMF_CHIP), anyBefore = AvailMem(MEMF_ANY);
+	if(!systemIsPal()) {
+		PutStr((CONST_STRPTR)"VVVVVV requires PAL.\n");
+		gameExit();
+		return;
+	}
+	DBG("vvv: genericCreate\n");
+	if(!loadRooms()) {
+		PutStr((CONST_STRPTR)"VVVVVV: data/rooms.pak missing or corrupt.\n");
+		gameExit();
+		return;
+	}
+	keyCreate();
+	joyOpen();
+	s_inputReady = 1;
+	DBG("vvv: rooms ok\n");
+	UBYTE err = hwCreate();
+	DBG("vvv: hwCreate=%d\n", err);
+	if(err) {
+		PutStr((CONST_STRPTR)"VVVVVV: missing or corrupt data/ graphics (see README).\n");
+		gameExit();
+		return;
+	}
+	s_hwReady = 1;
+	if(paulaCreate() == 0) {
+		s_audio = 1;
+		for(UBYTE i = 0; i < 28; ++i) {
+			char path[32];
+			snprintf(path, sizeof(path), "data/sfx/%02u.sfx", i);
+			paulaSfxLoad(i, path);
+		}
+	}
+	DBG("vvv: audio done\n");
+	if(!vvv_port_init()) {
+		PutStr((CONST_STRPTR)"VVVVVV: game init failed.\n");
+		gameExit();
+		return;
+	}
+	DBG("vvv: game init done\n");
+	s_gameReady = 1;
+	s_chipAfter = AvailMem(MEMF_CHIP);
+	s_otherAfter = AvailMem(MEMF_ANY) - s_chipAfter;
+	(void)chipBefore; (void)anyBefore;
+	s_nextTick = g_sTimerManager.uwFrameCounter;
+	profStart();
+}
+
+void genericProcess(void) {
+	if(!s_gameReady) {
+		gameExit();
+		return;
+	}
+	keyProcess();
+	if(keyUse(KEY_F10)) {
+		s_overlay ^= 1;
+	}
+	/* Profiler: 9 resets, 0 writes profile.bin (FS-UAE keeps F-keys for itself and crashes on
+	 * '[' from XTEST). */
+	for(UWORD k = 0; k < 0x60; ++k) if(keyCheck(k)) s_lastKey = k;
+#ifdef VVV_PROFILE
+	{
+		/* Reset once 30 s after start (boot noise); results show on the overlay. Writing
+		 * profile.bin from the game has crashed FS-UAE's directory filesystem, so it is only
+		 * done on request (key 0). */
+		static UBYTE s_profState;
+		static UWORD s_profStart;
+		UWORD now = g_sTimerManager.uwFrameCounter;
+		if(s_profState == 0) {
+			s_profStart = now;
+			s_profState = 1;
+		}
+		else if(s_profState == 1 && (UWORD)(now - s_profStart) >= 1500) {
+			profReset();
+			s_profState = 2;
+		}
+
+	}
+#endif
+	if(keyUse(KEY_9)) {
+		profReset();
+	}
+	if(keyUse(KEY_0)) {
+		profWrite();
+	}
+	if(keyUse(KEY_HELP)) {
+		s_overlay ^= 1;
+	}
+	paulaUpdate();
+	UWORD now = g_sTimerManager.uwFrameCounter;
+	if((WORD)(now - (UWORD)s_nextTick) >= 0) {
+		pollInput();
+		vvv_port_tick(1);
+		/* 25 Hz: next tick two frames after this one was due; resynchronise if we fell behind */
+		s_nextTick = (UWORD)(s_nextTick + 2);
+		if((WORD)(g_sTimerManager.uwFrameCounter - (UWORD)s_nextTick) > 2) {
+			s_nextTick = g_sTimerManager.uwFrameCounter;
+		}
+	}
+	else {
+		hwWaitFrame();
+	}
+}
+
+void genericDestroy(void) {
+	if(s_gameReady) {
+		/* metrics for the report */
+		tFile *file = diskFileOpen("metrics.txt", DISK_FILE_MODE_WRITE, 1);
+		if(file) {
+			char line[160];
+			snprintf(line, sizeof(line), "free after init: chip=%lu other=%lu\n", s_chipAfter, s_otherAfter);
+			fileWriteStr(file, line);
+			if(s_ticks) {
+				snprintf(line, sizeof(line), "ticks=%u avg lines: logic=%lu render=%lu tick=%lu max tick=%u (312 lines per PAL frame, tick budget 624)\n",
+					s_ticks, s_sumLogic / s_ticks, s_sumRender / s_ticks, s_sumTick / s_ticks, s_maxTick);
+				fileWriteStr(file, line);
+			}
+			fileClose(file);
+		}
+		vvv_port_shutdown();
+	}
+	profStop();
+	if(s_audio) {
+		paulaDestroy();
+	}
+	if(s_hwReady) {
+		hwDestroy();
+	}
+	if(s_inputReady) {
+		joyClose();
+		keyDestroy();
+	}
+	if(s_rooms) {
+		memFree(s_rooms, s_roomsSize);
+		s_rooms = 0;
+	}
+}
+
+void roompack_fatal(const char *msg, int id) {
+	(void)id;
+	genericDestroy();
+	copDestroy();
+	blitManagerDestroy();
+	timerDestroy();
+	memDestroy();
+	logClose();
+	systemDestroy();
+	PutStr((CONST_STRPTR)"VVVVVV room pack error: ");
+	PutStr((STRPTR)msg);
+	PutStr((CONST_STRPTR)"\n");
+	exit(20);
+}

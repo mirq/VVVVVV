@@ -105,9 +105,25 @@ because the same code also runs on little-endian Linux.
       off while assembling, clear only drawn area, unrolled `move.b (a0)+,d16(a1)` (16 cycles
       per byte). The CPU floor is about 32 x 16 cycles per tile; further gains need fewer tiles
       written (e.g. diffing against the previous room) or fast RAM.
-- [ ] Retained-mode renderer: tiles, mono-bob sprites, text, dirty-rect restore.
-- [ ] Input (joystick + keyboard), 25 Hz tick, room transitions, death/respawn.
-- [ ] Exit: Space Station 1 playable in FS-UAE at steady 25 Hz.
+- [x] Full game links for the 68000 (`vvvvvv.exe`, 584 KB) from the original C++ logic +
+      compat + Amiga platform layer (`amiga/game/src/platform`); room browser kept as
+      `roombrowser.exe`.
+- [x] Retained-mode renderer behind the SDL interface (`sdl_amiga.cpp`, `hw.c`): tile layer
+      from a 40x30 cell map, 1bpp masks for sprites/glyphs in dynamic colour slots 16-31,
+      dirty-rect restore, palette dimming for fades.
+- [x] In FS-UAE: title, main menu, new game, intro room with crew and text boxes render
+      like the host reference (`amiga/doc/screens/game-*.png`).
+- [ ] **Speed (blocking, needs a target decision)**: measured on the emulated A500 with the
+      overlay (`-DVVV_PERF_OVERLAY=ON`), in raster lines per logic tick (budget 624 for 25 Hz):
+      | scene | logic | render | total |
+      |---|---|---|---|
+      | title, 68000, 1 MB chip + 1 MB slow | 114 | 3332 | 3448 |
+      | intro room, same | 1092 | 3035 | 4128 |
+      | intro room, 68000 + 2 MB fast RAM | 952 | 2776 | 3730 |
+      Fast RAM gains only ~10%: the cost is CPU work in the original C++ code (logic and the
+      text/sprite path through Graphics/font/SDL calls), not bus contention. About 6x over the
+      25 Hz budget on a stock 68000.
+- [ ] Gameplay checks (walking, flipping, death/respawn, room changes) at usable speed.
 
 ### Phase 4 — Story and UI
 - [ ] Scripts and cutscenes, text boxes, room names, map/teleporter screens, saves.
@@ -161,6 +177,7 @@ plays effects only. Hand-made MODs can replace streaming later.
 | 2026-12-10 | Host pixel renderer, 21 physics replays, memory trim, save test | amiga-mid-dev (Sonnet 5.5 via venice) | lead re-ran: 18/21 IDENTICAL (3 known ties), `SAVE TEST PASS`, -Os 439467 text / 128012 bss, no soft-float |
 | 2026-12-10 | Room draw 2549 -> 1449 lines | lead | FS-UAE A500 status line `DRAW 1449 L`, picture identical |
 | 2026-12-10 | Phase 3 full-game link started; agent moved from venice (out of credits) to anthropic/claude-sonnet-5, same session | amiga-mid-dev | partial platform layer in tree (amiga/game/src/platform) |
+| 2026-12-10 | Phase 3: full game boots on the A500 (agent's platform layer finished by lead after the agent's providers failed); overlay timing; KPrintF serial logging removed from release paths | amiga-mid-dev (venice, then failed on anthropic and default provider), lead | FS-UAE screenshots `game-*.png`; timings table above |
 | 2026-12-10 | Release script + install README | lead | `dist.sh` produced VVVVVV.lha (207 KB, 52 files) |
 | 2026-12-10 | Paula audio driver (compile-only) | lead | Bartman -Wall -Wextra clean; .text 0x8ae bytes |
 | 2026-12-10 | `make_sfx.py` sound effect converter | lead | manifest: 28 files, 162,454 bytes; `00.sfx` header = v2, 517 words, 11025 Hz, raw, first word 0 |

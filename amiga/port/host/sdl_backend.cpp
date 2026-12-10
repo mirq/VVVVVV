@@ -369,6 +369,9 @@ SDL_Surface* SDL_RenderReadPixels(SDL_Renderer*, const SDL_Rect* rect)
     return s;
 }
 
+void vvv_present(void) {}
+void vvv_perf_mark(int) {}
+
 /* hooks used by the replaced Music file */
 void vvv_music_play(int) {}
 void vvv_music_stop(void) {}

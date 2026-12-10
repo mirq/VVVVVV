@@ -1,0 +1,469 @@
+/* Amiga implementation of the SDL3-shim backend interface (compat/SDL3/SDL.h): the retained-mode
+ * renderer. The game still issues its original SDL render calls; this file maps them:
+ *  - `foreground` target: tile draws are recorded as a 40x30 cell map (original tile ids). When the map
+ *    (or the room's graphics record) changed by the time it is copied to the screen, the pristine layer
+ *    and the tile-opacity mask are rebuilt (hwRebuildPristine).
+ *  - gameplay / game / menu targets are all "the screen": ops paint straight onto the back page as masks
+ *    or filled rectangles in dynamic colour slots; ops before the foreground copy are "behind".
+ *  - every other target (window, scrolling backgrounds, shake, ghost...) is ignored; copies between
+ *    targets are no-ops (presenting = page flip).
+ * Out of scope here: warp/tower/title scrolling backgrounds, screen shake, flip mode. */
+#include "SDL3/SDL.h"
+#include "KeyPoll.h"
+#include "hw.h"
+#include <bartman/gcc8_c_support.h>
+#ifdef VVV_DEBUG_LOG
+#define DBG(...) KPrintF(__VA_ARGS__)
+#else
+#define DBG(...) do { } while (0)
+#endif
+#include <stdlib.h>
+#include <string.h>
+
+enum Kind {
+    K_OTHER, K_WINDOW, K_FOREGROUND, K_GAMEPLAY, K_GAME, K_MENU,
+    K_TILES0, K_TILES1, K_TILES2, K_SPRITES, K_FLIPSPRITES, K_FONT, K_IMAGE, K_COVERED, K_ENTCOL
+};
+
+struct SDL_Texture {
+    int w, h; SDL_PixelFormat fmt; SDL_TextureAccess access; unsigned id;
+    Uint8 cr, cg, cb, ca; SDL_BlendMode blend;
+    char name[24];
+    Kind kind;
+    bool tinted; /* name ends in /w or /g: pure mask tinted by the colour mod */
+};
+struct SDL_Renderer { int dummy; };
+
+static SDL_Renderer s_renderer;
+SDL_Renderer* vvv_renderer = &s_renderer;
+unsigned vvv_rng_state = 2463534242u;
+
+#define MAXTEX 64
+static SDL_Texture* s_tex_by_id[MAXTEX];
+static unsigned s_next_id = 2;
+static SDL_Texture* s_target = NULL;
+static Uint8 s_dr = 0, s_dg = 0, s_db = 0, s_da = 255;
+static SDL_BlendMode s_dblend = SDL_BLENDMODE_NONE;
+static char s_err[1] = "";
+
+/* ------------------------------------------------------------------ frame / room state */
+static UWORD s_cells[1200], s_staging[1200];
+static bool s_cellsKnown = false;
+static UWORD s_lastRoomUsed = 0xFFFF;
+static bool s_behind = false;
+static UBYTE s_frameBase = HW_BASE_BLACK;
+static UWORD s_drawn = 0;
+extern "C" UWORD vvvLastRoomId; /* set by the roompack wrappers (amiga_main.c) */
+extern "C" void vvvPresent(void);
+
+static bool isScreen(const SDL_Texture* t) { return t && (t->kind == K_GAME || t->kind == K_GAMEPLAY || t->kind == K_MENU); }
+
+static void ensureFrame(const SDL_Texture* target)
+{
+    if (hwFrameActive()) return;
+    s_frameBase = target->kind == K_GAMEPLAY ? HW_BASE_PRISTINE : HW_BASE_BLACK;
+    hwFrameBegin(s_frameBase);
+    s_behind = s_frameBase == HW_BASE_PRISTINE;
+    s_drawn = 0;
+}
+
+static void rebuildIfNeeded(void)
+{
+    bool room = vvvLastRoomId != 0xFFFF && vvvLastRoomId != s_lastRoomUsed;
+    bool changed = !s_cellsKnown || memcmp(s_cells, s_staging, sizeof(s_cells)) != 0;
+    if (!room && !changed) return;
+    DBG("vvv: rebuild room=%ld changed=%ld\n", (long)vvvLastRoomId, (long)changed);
+    if (room) { hwSetRoom(vvvLastRoomId); s_lastRoomUsed = vvvLastRoomId; }
+    memcpy(s_cells, s_staging, sizeof(s_cells));
+    s_cellsKnown = true;
+    hwRebuildPristine(s_cells);
+}
+
+/* ------------------------------------------------------------------ texture names -> kinds */
+static Kind kindOf(const char* n, bool* tinted)
+{
+    char base[24]; unsigned i = 0;
+    while (n[i] && n[i] != '/' && i < sizeof(base) - 1) { base[i] = n[i]; i++; }
+    base[i] = 0;
+    *tinted = n[i] == '/';
+    if (!strcmp(base, "tiles")) return K_TILES0;
+    if (!strcmp(base, "tiles2")) return K_TILES1;
+    if (!strcmp(base, "tiles3")) return K_TILES2;
+    if (!strcmp(base, "sprites")) return K_SPRITES;
+    if (!strcmp(base, "flipsprites")) return K_FLIPSPRITES;
+    if (!strcmp(base, "font")) return K_FONT;
+    if (!strcmp(base, "covered")) return K_COVERED;
+    if (!strcmp(base, "entcolours")) return K_ENTCOL;
+    if (!strcmp(base, "foreground")) return K_FOREGROUND;
+    if (!strcmp(base, "gameplay")) return K_GAMEPLAY;
+    if (!strcmp(base, "game")) return K_GAME;
+    if (!strcmp(base, "menu")) return K_MENU;
+    if (!strcmp(base, "teleporter") || !strcmp(base, "levelcomplete") || !strcmp(base, "minimap") ||
+        !strcmp(base, "elephant") || !strcmp(base, "gamecomplete") || !strcmp(base, "fliplevelcomplete") ||
+        !strcmp(base, "flipgamecomplete") || !strcmp(base, "ending")) return K_IMAGE;
+    return K_OTHER;
+}
+
+extern "C" {
+
+void vvv_assert_fail(const char*, const char*, int) { for (;;) {} }
+size_t SDL_strlcpy(char* dst, const char* src, size_t n)
+{
+    size_t l = strlen(src);
+    if (n) { size_t c = l >= n ? n - 1 : l; memcpy(dst, src, c); dst[c] = 0; }
+    return l;
+}
+size_t SDL_strlcat(char* dst, const char* src, size_t n)
+{
+    size_t dl = strlen(dst);
+    if (dl >= n) return n + strlen(src);
+    return dl + SDL_strlcpy(dst + dl, src, n - dl);
+}
+int SDL_strcasecmp(const char* a, const char* b)
+{
+    for (;; a++, b++) {
+        int ca = *a, cb = *b;
+        if (ca >= 'A' && ca <= 'Z') ca += 32;
+        if (cb >= 'A' && cb <= 'Z') cb += 32;
+        if (ca != cb) return ca - cb;
+        if (!ca) return 0;
+    }
+}
+Uint64 SDL_GetTicks(void) { return 0; }
+const char* SDL_GetError(void) { return s_err; }
+bool SDL_GetHintBoolean(const char*, bool d) { return d; }
+char* SDL_GetClipboardText(void) { return strdup(""); }
+void SDL_MinimizeWindow(SDL_Window*) {}
+bool SDL_ShowSimpleMessageBox(Uint32, const char*, const char*, SDL_Window*) { return true; }
+
+/* ---------------- surfaces: only the sprite collision masks are real ---------------- */
+#define SURF_MASK 0x4000
+SDL_Surface* SDL_CreateSurface(int w, int h, SDL_PixelFormat f)
+{
+    SDL_Surface* s = (SDL_Surface*)calloc(1, sizeof(SDL_Surface));
+    s->w = w; s->h = h; s->format = f; s->pitch = w * 4;
+    s->pixels = NULL; /* pixel storage is not provided on the Amiga */
+    return s;
+}
+SDL_Surface* SDL_CreateSurfaceFrom(int w, int h, SDL_PixelFormat f, void*, int) { return SDL_CreateSurface(w, h, f); }
+SDL_Surface* SDL_ConvertSurface(SDL_Surface* s, SDL_PixelFormat f) { return SDL_CreateSurface(s->w, s->h, f); }
+void SDL_DestroySurface(SDL_Surface* s) { if (s) free(s); }
+bool SDL_LockSurface(SDL_Surface*) { return true; }
+void SDL_UnlockSurface(SDL_Surface*) {}
+bool SDL_BlitSurface(SDL_Surface*, const SDL_Rect*, SDL_Surface*, SDL_Rect*) { return true; }
+bool SDL_BlitSurfaceScaled(SDL_Surface*, const SDL_Rect*, SDL_Surface*, SDL_Rect*, SDL_ScaleMode) { return true; }
+bool SDL_SetSurfaceBlendMode(SDL_Surface*, SDL_BlendMode) { return true; }
+bool SDL_GetSurfaceBlendMode(SDL_Surface*, SDL_BlendMode* m) { *m = SDL_BLENDMODE_NONE; return true; }
+bool SDL_ReadSurfacePixel(SDL_Surface* s, int x, int y, Uint8* r, Uint8* g, Uint8* b, Uint8* a)
+{
+    *r = *g = *b = 0; *a = 255;
+    if (!(s->flags & SURF_MASK) || x < 0 || y < 0 || x >= s->w || y >= s->h) return false;
+    const Uint8* row = (const Uint8*)s->pixels + y * s->pitch;
+    if (row[x >> 3] & (0x80 >> (x & 7))) *r = *g = *b = 255;
+    return true;
+}
+bool SDL_WriteSurfacePixel(SDL_Surface*, int, int, Uint8, Uint8, Uint8, Uint8) { return true; }
+
+/* sprite collision surface: points into the baked 1bpp mask of frame idx */
+SDL_Surface* vvv_sprite_surface(int flipped, int idx)
+{
+    SDL_Surface* s = (SDL_Surface*)calloc(1, sizeof(SDL_Surface));
+    s->w = s->h = 32; s->pitch = 4; s->flags = SURF_MASK;
+    s->pixels = (void*)(hwSprites(flipped) + 12 + idx * 128);
+    return s;
+}
+
+/* ---------------- textures ---------------- */
+SDL_Texture* SDL_CreateTexture(SDL_Renderer*, SDL_PixelFormat f, SDL_TextureAccess a, int w, int h)
+{
+    SDL_Texture* t = (SDL_Texture*)calloc(1, sizeof(SDL_Texture));
+    t->w = w; t->h = h; t->fmt = f; t->access = a;
+    t->cr = t->cg = t->cb = t->ca = 255;
+    t->blend = SDL_BLENDMODE_NONE;
+    t->id = s_next_id++;
+    t->kind = K_OTHER;
+    if (t->id < MAXTEX) s_tex_by_id[t->id] = t;
+    return t;
+}
+SDL_Texture* SDL_CreateTextureFromSurface(SDL_Renderer* r, SDL_Surface* s)
+{
+    return SDL_CreateTexture(r, s->format, SDL_TEXTUREACCESS_STATIC, s->w, s->h);
+}
+void SDL_DestroyTexture(SDL_Texture* t)
+{
+    if (!t) return;
+    if (t->id < MAXTEX) s_tex_by_id[t->id] = NULL;
+    if (s_target == t) s_target = NULL;
+    free(t);
+}
+bool SDL_UpdateTexture(SDL_Texture*, const SDL_Rect*, const void*, int) { return true; }
+SDL_PropertiesID SDL_GetTextureProperties(SDL_Texture* t) { return t ? t->id : 0; }
+Sint64 SDL_GetNumberProperty(SDL_PropertiesID p, const char* name, Sint64 def)
+{
+    SDL_Texture* t = p < MAXTEX ? s_tex_by_id[p] : NULL;
+    if (!t) return def;
+    switch (name[12]) /* "SDL.texture.{width,height,format,access}" */
+    {
+    case 'w': return t->w;
+    case 'h': return t->h;
+    case 'f': return t->fmt;
+    case 'a': return t->access;
+    }
+    return def;
+}
+bool SDL_SetTextureScaleMode(SDL_Texture*, SDL_ScaleMode) { return true; }
+bool SDL_SetTextureBlendMode(SDL_Texture* t, SDL_BlendMode m) { t->blend = m; return true; }
+bool SDL_SetTextureColorMod(SDL_Texture* t, Uint8 r, Uint8 g, Uint8 b) { t->cr = r; t->cg = g; t->cb = b; return true; }
+bool SDL_SetTextureAlphaMod(SDL_Texture* t, Uint8 a) { t->ca = a; return true; }
+bool SDL_GetTextureColorMod(SDL_Texture* t, Uint8* r, Uint8* g, Uint8* b) { *r = t->cr; *g = t->cg; *b = t->cb; return true; }
+bool SDL_GetTextureAlphaMod(SDL_Texture* t, Uint8* a) { *a = t->ca; return true; }
+
+void vvv_name_texture(SDL_Texture* t, const char* name)
+{
+    if (!t) return;
+    strncpy(t->name, name, sizeof(t->name) - 1);
+    t->kind = kindOf(name, &t->tinted);
+}
+
+/* ---------------- renderer ---------------- */
+SDL_Texture* SDL_GetRenderTarget(SDL_Renderer*) { return s_target; }
+bool SDL_SetRenderTarget(SDL_Renderer*, SDL_Texture* t) { s_target = t; return true; }
+bool SDL_SetRenderDrawColor(SDL_Renderer*, Uint8 R, Uint8 G, Uint8 B, Uint8 A) { s_dr = R; s_dg = G; s_db = B; s_da = A; return true; }
+bool SDL_SetRenderDrawBlendMode(SDL_Renderer*, SDL_BlendMode m) { s_dblend = m; return true; }
+
+bool SDL_RenderClear(SDL_Renderer*)
+{
+    if (!s_target) return true;
+    if (s_target->kind == K_FOREGROUND) { memset(s_staging, 0, sizeof(s_staging)); return true; }
+    if (isScreen(s_target)) ensureFrame(s_target); /* the frame start already provides the base */
+    return true;
+}
+
+static void fillScreen(int x, int y, int w, int h, Uint8 r, Uint8 g, Uint8 b, Uint8 a)
+{
+    bool full = x <= 0 && y <= 0 && x + w >= 320 && y + h >= 240;
+    if (full && s_dblend == SDL_BLENDMODE_BLEND && a < 255)
+    {
+        /* whole-screen fade overlay: dim the palette (the overlay colour is black in the game's fades) */
+        hwDim(a);
+        return;
+    }
+    UBYTE pen = hwPen(r, g, b);
+    if (full && pen == 0 && s_drawn == 0) { s_drawn++; return; } /* clear of an already clean page */
+    s_drawn++;
+    hwFill(x, y, w, h, pen, s_behind);
+}
+
+static unsigned s_dbgOps;
+static void dbgOp(const char* what) { if (0) { DBG("vvv: op %s tgt=%s kind=%ld\n", what, s_target ? s_target->name : "window", (long)(s_target ? s_target->kind : -1)); s_dbgOps++; } }
+
+bool SDL_RenderFillRect(SDL_Renderer*, const SDL_FRect* r)
+{
+    dbgOp("fill");
+    if (!isScreen(s_target)) return true;
+    ensureFrame(s_target);
+    int x = r ? (int)r->x : 0, y = r ? (int)r->y : 0, w = r ? (int)r->w : 320, h = r ? (int)r->h : 240;
+    fillScreen(x, y, w, h, s_dr, s_dg, s_db, s_da);
+    return true;
+}
+bool SDL_RenderRect(SDL_Renderer*, const SDL_FRect* r)
+{
+    if (!isScreen(s_target)) return true;
+    ensureFrame(s_target);
+    int x = r ? (int)r->x : 0, y = r ? (int)r->y : 0, w = r ? (int)r->w : 320, h = r ? (int)r->h : 240;
+    if (w <= 0 || h <= 0) return true;
+    UBYTE pen = hwPen(s_dr, s_dg, s_db);
+    s_drawn++;
+    hwFill(x, y, w, 1, pen, s_behind);
+    hwFill(x, y + h - 1, w, 1, pen, s_behind);
+    hwFill(x, y + 1, 1, h - 2, pen, s_behind);
+    hwFill(x + w - 1, y + 1, 1, h - 2, pen, s_behind);
+    return true;
+}
+bool SDL_RenderLine(SDL_Renderer*, vfloat fx1, vfloat fy1, vfloat fx2, vfloat fy2)
+{
+    if (!isScreen(s_target)) return true;
+    ensureFrame(s_target);
+    int x1 = (int)fx1, y1 = (int)fy1, x2 = (int)fx2, y2 = (int)fy2;
+    UBYTE pen = hwPen(s_dr, s_dg, s_db);
+    s_drawn++;
+    if (x1 == x2) { hwFill(x1, y1 < y2 ? y1 : y2, 1, (y1 < y2 ? y2 - y1 : y1 - y2) + 1, pen, s_behind); return true; }
+    if (y1 == y2) { hwFill(x1 < x2 ? x1 : x2, y1, (x1 < x2 ? x2 - x1 : x1 - x2) + 1, 1, pen, s_behind); return true; }
+    int dx = x2 > x1 ? x2 - x1 : x1 - x2, dy = y2 > y1 ? y2 - y1 : y1 - y2;
+    int sx = x1 < x2 ? 1 : -1, sy = y1 < y2 ? 1 : -1, err = dx - dy;
+    for (;;)
+    {
+        hwPixel(x1, y1, pen, s_behind);
+        if (x1 == x2 && y1 == y2) break;
+        int e2 = 2 * err;
+        if (e2 > -dy) { err -= dy; x1 += sx; }
+        if (e2 < dx) { err += dx; y1 += sy; }
+    }
+    return true;
+}
+bool SDL_RenderPoints(SDL_Renderer*, const SDL_FPoint* pts, int n)
+{
+    if (!isScreen(s_target)) return true;
+    ensureFrame(s_target);
+    UBYTE pen = hwPen(s_dr, s_dg, s_db);
+    s_drawn++;
+    for (int i = 0; i < n; i++) hwPixel((int)pts[i].x, (int)pts[i].y, pen, s_behind);
+    return true;
+}
+
+static void colourOf(const SDL_Texture* S, UBYTE* pen)
+{
+    *pen = hwPen(S->cr, S->cg, S->cb);
+}
+
+static UWORD be16(const unsigned char* p) { return (UWORD)((p[0] << 8) | p[1]); }
+
+extern ULONG g_hwProf[6];
+static bool renderTextureImpl(SDL_Texture* S, const SDL_FRect* src, const SDL_FRect* dst);
+bool SDL_RenderTextureRotated(SDL_Renderer*, SDL_Texture* S, const SDL_FRect* src, const SDL_FRect* dst,
+                              vfloat, const SDL_FPoint*, SDL_FlipMode)
+{
+    ULONG t0 = hwRasterStamp();
+    bool r = renderTextureImpl(S, src, dst);
+    g_hwProf[5] += hwRasterDelta(t0);
+    return r;
+}
+static bool renderTextureImpl(SDL_Texture* S, const SDL_FRect* src, const SDL_FRect* dst)
+{
+    if (!S || !s_target) return true;
+    const int sx = src ? (int)src->x : 0, sy = src ? (int)src->y : 0;
+    const int sw = src ? (int)src->w : S->w, sh = src ? (int)src->h : S->h;
+    const int dx = dst ? (int)dst->x : 0, dy = dst ? (int)dst->y : 0;
+    const int dw = dst ? (int)dst->w : 320, dh = dst ? (int)dst->h : 240;
+
+    /* the tile layer: record cells */
+    if (s_target->kind == K_FOREGROUND)
+    {
+        if ((S->kind == K_TILES0 || S->kind == K_TILES1 || S->kind == K_TILES2) && sw == 8 && sh == 8)
+        {
+            int cols = S->w / 8;
+            int cx = dx >> 3, cy = dy >> 3;
+            if (cx >= 0 && cx < 40 && cy >= 0 && cy < 30) s_staging[cy * 40 + cx] = (UWORD)((sy >> 3) * cols + (sx >> 3));
+        }
+        return true;
+    }
+    if (!isScreen(s_target)) return true;
+    ensureFrame(s_target);
+
+    if (S->kind == K_FOREGROUND)
+    {
+        if (s_frameBase == HW_BASE_BLACK)
+        {
+            hwFrameBegin(HW_BASE_PRISTINE); /* first op of the frame targeted a non-gameplay screen */
+            s_frameBase = HW_BASE_PRISTINE;
+        }
+        rebuildIfNeeded();
+        s_behind = false;
+        return true;
+    }
+    if (S->kind == K_OTHER || S->kind == K_ENTCOL || isScreen(S)) return true; /* buffers, backgrounds, shake... */
+
+    if (sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return true;
+    UBYTE scale = (UBYTE)(dw / sw);
+    if (scale < 1) scale = 1;
+    UBYTE pen;
+    s_drawn++;
+
+    switch (S->kind)
+    {
+    case K_TILES2:
+        return true; /* tower tiles: Phase 5 */
+    case K_TILES0: case K_TILES1:
+    {
+        const unsigned char* tm = hwTileMask(S->kind == K_TILES0 ? 0 : 1);
+        int tile = (sy >> 3) * (S->w / 8) + (sx >> 3);
+        UWORD count = be16(tm + 6);
+        if (tile >= count) return true;
+        if (S->tinted) pen = hwPen(S->cr, S->cg, S->cb);
+        else
+        {
+            UWORD rgb = be16(tm + 12 + count * 8 + tile * 2);
+            pen = hwPen(((rgb >> 8) & 15) * 17 * S->cr / 255, ((rgb >> 4) & 15) * 17 * S->cg / 255, (rgb & 15) * 17 * S->cb / 255);
+        }
+        if (!(scale == 1 && sw == 8 && sh == 8 && !(sx & 7) && !(sy & 7) &&
+              hwMaskBlit(hwTileMaskW(S->kind == K_TILES0 ? 0 : 1) + tile * 16, 2, 8, 8, dx, dy, pen, s_behind)))
+            hwMask(tm + 12 + tile * 8, 1, sx & 7, sy & 7, sw, sh, dx, dy, scale, pen, s_behind);
+        break;
+    }
+    case K_SPRITES: case K_FLIPSPRITES:
+    {
+        const unsigned char* sp = hwSprites(S->kind == K_FLIPSPRITES);
+        int frame = (sy >> 5) * (S->w / 32) + (sx >> 5);
+        if (frame >= 192) return true;
+        colourOf(S, &pen);
+        if (!(scale == 1 && sw == 32 && sh == 32 && !(sx & 31) && !(sy & 31) &&
+              hwMaskBlit(sp + 12 + frame * 128, 4, 32, 32, dx, dy, pen, s_behind)))
+            hwMask(sp + 12 + frame * 128, 4, sx & 31, sy & 31, sw, sh, dx, dy, scale, pen, s_behind);
+        break;
+    }
+    case K_FONT:
+    {
+        const unsigned char* fp = hwFont();
+        int glyph = (sy >> 3) * 16 + (sx >> 3);
+        colourOf(S, &pen);
+        if (!(scale == 1 && sw == 8 && sh == 8 && !(sx & 7) && !(sy & 7) &&
+              hwMaskBlit(hwFontW() + glyph * 16, 2, 8, 8, dx, dy, pen, s_behind)))
+            hwMask(fp + 12 + glyph * 8, 1, sx & 7, sy & 7, sw, sh, dx, dy, scale, pen, s_behind);
+        break;
+    }
+    case K_COVERED:
+        hwFill(dx, dy, dw, dh, 0, s_behind); /* unexplored map cells: black box */
+        break;
+    case K_IMAGE:
+    {
+        char base[24]; unsigned i = 0;
+        while (S->name[i] && S->name[i] != '/') { base[i] = S->name[i]; i++; }
+        base[i] = 0;
+        unsigned long size = 0;
+        const unsigned char* im = hwImage(base, &size);
+        if (!im) return true;
+        UWORD kind = be16(im + 6), iw = be16(im + 8), ih = be16(im + 10), frames = be16(im + 12);
+        if (kind == 0)
+        {
+            UWORD rowBytes = ((iw + 15) & ~15) >> 3;
+            UWORD fw = frames > 1 ? iw : iw;
+            int frame = frames > 1 ? (sx / fw) + (sy / ih) * (S->w / fw) : 0;
+            const unsigned char* fr = im + 14 + (unsigned long)frame * rowBytes * ih;
+            /* banners have one baked colour; the others are tinted through the colour mod */
+            if (!strcmp(base, "levelcomplete") || !strcmp(base, "fliplevelcomplete")) pen = hwPen(0xAA, 0xAA, 0xFF);
+            else if (!strcmp(base, "gamecomplete") || !strcmp(base, "flipgamecomplete")) pen = hwPen(0xCC, 0xCC, 0xEE);
+            else colourOf(S, &pen);
+            if (!(scale == 1 && !(sx % fw) && !(sy % ih) && sw == iw && sh == ih &&
+                  hwMaskBlit(fr, rowBytes, iw, ih, dx, dy, pen, s_behind)))
+                hwMask(fr, rowBytes, sx % fw, sy % ih, sw, sh, dx, dy, scale, pen, s_behind);
+        }
+        else
+        {
+            /* planar art (minimap, ending): own 16-colour palette in entries 0-15 */
+            hwPlanar(im + 14 + 32, iw, ih, dx, dy);
+        }
+        break;
+    }
+    default: break;
+    }
+    return true;
+}
+bool SDL_RenderTexture(SDL_Renderer* r, SDL_Texture* t, const SDL_FRect* src, const SDL_FRect* dst)
+{
+    return SDL_RenderTextureRotated(r, t, src, dst, 0, NULL, SDL_FLIP_NONE);
+}
+SDL_Surface* SDL_RenderReadPixels(SDL_Renderer*, const SDL_Rect* rect)
+{
+    return SDL_CreateSurface(rect ? rect->w : 320, rect ? rect->h : 240, SDL_PIXELFORMAT_ARGB8888);
+}
+
+/* ---------------- present / input / audio hooks ---------------- */
+void vvv_present(void)
+{
+    { static unsigned n; if (n < 3 || (n % 20) == 0) DBG("vvv: present#%ld drawn=%ld base=%ld behind=%ld\n", (long)n, (long)s_drawn, (long)s_frameBase, (long)s_behind); n++; }
+    vvvPresent();
+}
+
+void vvv_set_key(unsigned code, int down) { key.keymap[code] = down != 0; }
+
+} /* extern "C" */

@@ -47,7 +47,8 @@ void Screen::LoadIcon(void) {}
 void Screen::ResizeScreen(int, int) {}
 void Screen::ResizeToNearestMultiple(void) {}
 void Screen::GetScreenSize(int* x, int* y) { *x = SCREEN_WIDTH_PIXELS; *y = SCREEN_HEIGHT_PIXELS; }
-void Screen::RenderPresent(void) {}
+extern "C" void vvv_present(void);
+void Screen::RenderPresent(void) { vvv_present(); }
 void Screen::toggleFullScreen(void) {}
 void Screen::toggleScalingMode(void) {}
 void Screen::toggleLinearFilter(void) {}

@@ -20,6 +20,11 @@ case "${1:-}" in
     chmod +x "$DEV/vvvvvv/vvvvvv.exe"
     # Copy runtime assets only; host manifests/reports stay in the build dir.
     cp "$BUILD/data/"*.bin "$BUILD/data/"*.pak "$DEV/vvvvvv/data/"
+    for d in sfx music; do
+        [ -d "$BUILD/data/$d" ] && { mkdir -p "$DEV/vvvvvv/data/$d"; cp "$BUILD/data/$d/"*.sfx "$BUILD/data/$d/"*.v6m "$DEV/vvvvvv/data/$d/" 2>/dev/null || true; }
+    done
+    mkdir -p "$DEV/vvvvvv/saves"
+    [ -f "$BUILD/roombrowser.exe" ] && { cp "$BUILD/roombrowser.exe" "$DEV/vvvvvv/"; chmod +x "$DEV/vvvvvv/roombrowser.exe"; }
     printf 'deployed %s\n' "$DEV/vvvvvv"
     ;;
  start)
@@ -32,12 +37,16 @@ case "${1:-}" in
     cp "${EMU_CD:-$HOME/amiga-xahball/tools/dh0-test/c/CD}" "$RUN/dh0/c/CD"
     chmod +x "$RUN/dh0/c/CD"
     printf 'cd dh1:vvvvvv\nvvvvvv.exe\n' > "$RUN/dh0/s/startup-sequence"
-    python3 - "$ROOT/amiga/tools/a500-xephyr.fs-uae" "$RUN" "$DEV" "$KICK" <<'PY'
+    # Memory (KB) can be overridden: EMU_CHIP, EMU_SLOW, EMU_FAST (default 1024/1024/0 = A500),
+    # and the CPU: EMU_CPU (default 68000).
+    python3 - "$ROOT/amiga/tools/a500-xephyr.fs-uae" "$RUN" "$DEV" "$KICK" \
+        "${EMU_CHIP:-1024}" "${EMU_SLOW:-1024}" "${EMU_FAST:-0}" "${EMU_CPU:-68000}" <<'PY'
 from pathlib import Path
 import sys
-template, run, dev, kick = sys.argv[1:]
+template, run, dev, kick, chip, slow, fast, cpu = sys.argv[1:]
 text = Path(template).read_text()
-for key, value in dict(KICK=kick, BOOT=run+"/dh0", DEV=dev, SHOTS=run+"/shots").items():
+for key, value in dict(KICK=kick, BOOT=run+"/dh0", DEV=dev, SHOTS=run+"/shots",
+                       CHIP=chip, SLOW=slow, FAST=fast, CPU=cpu).items():
     text = text.replace("@"+key+"@", value)
 Path(run+"/a500.fs-uae").write_text(text)
 PY
@@ -73,6 +82,14 @@ for _ in range(20):
     time.sleep(0.25)
 else:
     raise SystemExit("FS-UAE produced no screenshot")
+# FS-UAE may still be writing the file: wait until its size is stable.
+last = -1
+for _ in range(20):
+    size = files[-1].stat().st_size
+    if size == last and size > 0:
+        break
+    last = size
+    time.sleep(0.2)
 im = Image.open(files[-1]).convert("RGB")
 if im.size != (754, 576):
     raise SystemExit(f"Unexpected FS-UAE frame {im.size}; inspect crop before using it")
