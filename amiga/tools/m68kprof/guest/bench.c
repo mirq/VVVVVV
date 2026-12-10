@@ -144,6 +144,14 @@ static UWORD s_room;
 void hwSetRoom(UWORD id) { s_room = id; }
 UWORD hwRoomId(void) { return s_room; }
 void hwRebuildPristine(const UWORD *cells) { (void)cells; }
+void hwTowerMap(const WORD *cells, UWORD rows, UWORD camera, UWORD colour, UWORD key) {
+	(void)cells; (void)rows; (void)camera; (void)colour; (void)key;
+}
+void hwTowerSpikes(WORD top, WORD bottom) { (void)top; (void)bottom; }
+void hwTowerTile(UWORD tile, WORD x, WORD y, UWORD height) { (void)tile; (void)x; (void)y; (void)height; }
+UBYTE hwWarpConfig(UBYTE type, UBYTE colour, UBYTE phase) {
+	(void)type; (void)colour; (void)phase; return 0;
+}
 void hwFrameBegin(UBYTE base) { (void)base; s_frameActive = 1; }
 UBYTE hwFrameActive(void) { return s_frameActive; }
 void hwWaitFrame(void) {}

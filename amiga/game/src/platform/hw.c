@@ -74,7 +74,7 @@ static UBYTE *s_tmask; /* 1 plane, HEIGHT rows x PLANE_ROW bytes, chip */
 static Page s_pages[2];
 static Page *s_page;   /* page being drawn this frame */
 static UBYTE s_frameActive, s_gen = 1;
-static Asset s_gfx, s_tiles[3], s_tmasks[3], s_sprites[2], s_font, s_images[10];
+static Asset s_gfx, s_tiles[3], s_tmasks[3], s_sprites[2], s_font, s_images[10], s_tower;
 static const char *const s_imageNames[10] = {"teleporter", "levelcomplete", "minimap", "elephant",
 	"gamecomplete", "fliplevelcomplete", "flipgamecomplete", "ending", "", ""};
 static UBYTE *s_fontW, *s_tileW[2]; /* chip, word-expanded masks */
@@ -88,6 +88,10 @@ static UBYTE s_dim;
 static UBYTE s_minterm[2][2]; /* [penbit][behind] -> blitter minterm */
 static UBYTE s_ready;
 static ULONG s_chipBefore, s_otherBefore;
+static UBYTE s_warpType, s_warpColour, s_warpPhase;
+static UBYTE s_towerValid;
+static const WORD *s_towerSource;
+static UWORD s_towerRows, s_towerCamera, s_towerKey;
 
 static UWORD be16(const UBYTE *p) {
 	return ((UWORD)p[0] << 8) | p[1];
@@ -360,13 +364,20 @@ static UWORD dimWord(UWORD c) {
 
 void hwDim(UBYTE amount) { s_dim = amount; }
 
+static UWORD warpColour(UWORD slot) {
+	/* Dark cyan/red/purple/blue/yellow/green/grey, like the source warp backgrounds.
+	 * Four phase pens make the baked bands appear to travel; tile/sprite pens stay fixed. */
+	static const UWORD bright[7] = {0x122, 0x211, 0x212, 0x112, 0x221, 0x121, 0x222};
+	return ((slot + s_warpPhase) & 3) < 2 ? 0x111 : bright[s_warpColour];
+}
+
 void hwFramePresent(void) {
 	if(!s_frameActive) {
 		return;
 	}
 	PROF_T0();
 	for(UBYTE i = 0; i < 16; ++i) {
-		s_vport->pPalette[i] = dimWord(s_roomPal[i]);
+		s_vport->pPalette[i] = dimWord(s_warpType && i >= 12 ? warpColour(i - 12) : s_roomPal[i]);
 		s_vport->pPalette[16 + i] = dimWord(i < s_nDyn ? s_dynPal[i] : 0);
 	}
 	blitWait();
@@ -391,7 +402,7 @@ void hwFramePresent(void) {
 static UBYTE s_ocsLevel[256];
 UBYTE hwPen(UBYTE r, UBYTE g, UBYTE b) {
 	UWORD rgb = (UWORD)((s_ocsLevel[r] << 8) | (s_ocsLevel[g] << 4) | s_ocsLevel[b]);
-	for(UBYTE i = 0; i < 16; ++i) {
+	for(UBYTE i = 0; i < (s_warpType ? 12 : 16); ++i) {
 		if(s_roomPal[i] == rgb) {
 			return i;
 		}
@@ -409,6 +420,7 @@ UBYTE hwPen(UBYTE r, UBYTE g, UBYTE b) {
 	ULONG best = 0xFFFFFFFF;
 	UBYTE bestPen = 16;
 	for(UBYTE i = 0; i < 32; ++i) {
+		if(s_warpType && i >= 12 && i < 16) continue;
 		UWORD c = i < 16 ? s_roomPal[i] : s_dynPal[i - 16];
 		WORD dr = (WORD)((c >> 8) & 15) - (WORD)((rgb >> 8) & 15);
 		WORD dg = (WORD)((c >> 4) & 15) - (WORD)((rgb >> 4) & 15);
@@ -726,7 +738,190 @@ void hwSetRoom(UWORD id) {
 #define TP(p) TB(p, 0) TB(p, 1) TB(p, 2) TB(p, 3) TB(p, 4) TB(p, 5) TB(p, 6) TB(p, 7)
 _Static_assert(STRIDE == 240 && PLANE_ROW == 48, "tile asm offsets");
 
+static inline __attribute__((always_inline)) void copyTile8(const UBYTE *src, UBYTE *dst) {
+#ifdef __mc68000__
+	__asm__ volatile(TP(0) TP(1) TP(2) TP(3) : "+a"(src) : "a"(dst) : "memory");
+#else
+	/* Also used by the host special-layer regression harness. */
+	for(UWORD p = 0; p < 4; ++p)
+		for(UWORD r = 0; r < 8; ++r) dst[p * PLANE_ROW + r * STRIDE] = src[p * 8 + r];
+#endif
+}
+
+static void nextGeneration(void) {
+	if(!++s_gen) s_gen = 1;
+}
+
+UBYTE hwWarpConfig(UBYTE type, UBYTE colour, UBYTE phase) {
+	/* Never steal a tile colour in a palette-heavy room. Current warp/final rooms fit. */
+	if(type < 3 || type > 5 || !s_record || be16(s_record + 10) > 11) type = 0;
+	UBYTE changed = type != s_warpType;
+	s_warpType = type;
+	s_warpColour = colour < 7 ? colour : 6;
+	s_warpPhase = (type == 5 ? -phase : phase) & 3;
+	return changed;
+}
+
+static void bakeWarp(void) {
+	if(!s_warpType) return;
+	/* Only transparent pixels get the pattern: opaque black tiles remain opaque black.
+	 * Four-bit pens 12..15 keep plane 4 clear, leaving all 16 sprite/text pens available. */
+	for(UWORD y = 0; y < GAME_H; ++y) {
+		UBYTE *dst = s_pristine->Planes[0] + ROW(y + 8) + MARGIN / 8;
+		const UBYTE *mask = s_tmask + MROW(y + 8) + MARGIN / 8;
+		for(UWORD x = 0; x < GAME_W / 8; ++x, ++dst) {
+			UBYTE m = (UBYTE)~mask[x], b0, b1;
+			if(s_warpType == 3) {
+				b0 = 0x0F; /* 4-pixel vertical bands, moving horizontally */
+				b1 = (x & 1) ? 0xFF : 0;
+			}
+			else {
+				UWORD band;
+				if(s_warpType == 4) band = y >> 2;
+				else {
+					/* Square rings, matching the central warp's nested rectangles. */
+					UWORD ax = x < 20 ? 19 - x : x - 20;
+					UWORD ay = y < 120 ? (119 - y) >> 3 : (y - 120) >> 3;
+					band = ax > ay ? ax : ay;
+				}
+				b0 = (band & 1) ? 0xFF : 0;
+				b1 = (band & 2) ? 0xFF : 0;
+			}
+			dst[0] |= b0 & m;
+			dst[PLANE_ROW] |= b1 & m;
+			dst[2 * PLANE_ROW] |= m;
+			dst[3 * PLANE_ROW] |= m;
+		}
+	}
+}
+
+/* In-place memmove of the visible tower bitmap. OCS BLTSIZE cannot hold 240*5
+ * interleaved rows, so split into at most two blits, in overlap-safe order.
+ * A/D only, word aligned, no shift or cookie read of the destination. */
+static void scrollTower(WORD delta) {
+	UWORD distance = delta < 0 ? -delta : delta;
+	UWORD left = GAME_H - distance;
+	UWORD srcY = delta > 0 ? 8 + distance : 8 + GAME_H - distance - 1;
+	UWORD dstY = delta > 0 ? 8 : 8 + GAME_H - 1;
+	while(left) {
+		UWORD n = left > 200 ? 200 : left;
+		ULONG src = ROW(srcY) + MARGIN / 8, dst = ROW(dstY) + MARGIN / 8;
+		if(delta < 0) {
+			src += (BPP - 1) * PLANE_ROW + GAME_W / 8 - 2;
+			dst += (BPP - 1) * PLANE_ROW + GAME_W / 8 - 2;
+		}
+		blitWait();
+		g_pCustom->bltcon0 = USEA | USED | 0xF0;
+		g_pCustom->bltcon1 = delta < 0 ? 2 : 0; /* descending when moving down */
+		g_pCustom->bltafwm = g_pCustom->bltalwm = 0xFFFF;
+		g_pCustom->bltamod = g_pCustom->bltdmod = PLANE_ROW - GAME_W / 8;
+		g_pCustom->bltapt = s_pristine->Planes[0] + src;
+		g_pCustom->bltdpt = s_pristine->Planes[0] + dst;
+		g_pCustom->bltsize = ((n * BPP) << 6) | (GAME_W / 16);
+		srcY += delta > 0 ? n : -n;
+		dstY += delta > 0 ? n : -n;
+		left -= n;
+	}
+}
+
+/* CPU tile drawer for any screen y (including partial first/last rows). Map arrays
+ * are immutable between room loads, so no 1,240-cell compare/copy is needed per frame. */
+static void towerRows(const WORD *cells, UWORD rows, UWORD camera, UWORD y0, UWORD y1) {
+	static const UBYTE blank[40] = {0};
+	UWORD world = camera + y0;
+	UWORD row = (world >> 3) % rows, skip = world & 7;
+	const UBYTE *tiles = s_tower.data + 968;
+	blitWait();
+	while(y0 < y1) {
+		UWORD n = 8 - skip;
+		if(n > y1 - y0) n = y1 - y0;
+		const WORD *cell = cells + (ULONG)row * 40;
+		UBYTE *dst = s_pristine->Planes[0] + ROW(y0 + 8) + MARGIN / 8;
+		for(UWORD x = 0; x < 40; ++x, ++dst) {
+			UWORD id = (UWORD)cell[x];
+			const UBYTE *src = id && id < 30 ? tiles + id * 40 : blank;
+			if(!skip && n == 8) {
+				copyTile8(src, dst);
+			}
+			else {
+				UBYTE *d = dst;
+				src += skip;
+				for(UWORD r = 0; r < n; ++r, ++src, d += STRIDE) {
+					d[0] = src[0]; d[PLANE_ROW] = src[8];
+					d[2 * PLANE_ROW] = src[16]; d[3 * PLANE_ROW] = src[24];
+				}
+			}
+		}
+		y0 += n;
+		skip = 0;
+		if(++row == rows) row = 0;
+	}
+}
+
+void hwTowerMap(const WORD *cells, UWORD rows, UWORD camera, UWORD colour, UWORD key) {
+	PROF_T0();
+	if(!rows || !cells) return;
+	UBYTE fresh = !s_towerValid || cells != s_towerSource || rows != s_towerRows || key != s_towerKey;
+	WORD delta = (WORD)camera - (WORD)s_towerCamera;
+	s_warpType = 0; /* tower parallax is deliberately dropped: black behind the tile art */
+	if(fresh || delta >= GAME_H || delta <= -GAME_H) {
+		clearBitmapRect(s_pristine, 0, WIDTH / 16 - 1, 0, HEIGHT);
+		blitWait();
+		memset(s_tmask, 0, (ULONG)HEIGHT * PLANE_ROW);
+		towerRows(cells, rows, camera, 0, GAME_H);
+		nextGeneration();
+	}
+	else if(delta) {
+		scrollTower(delta);
+		towerRows(cells, rows, camera, delta > 0 ? GAME_H - delta : 0,
+			delta > 0 ? GAME_H : -delta);
+		nextGeneration();
+	}
+	s_towerValid = 1;
+	s_towerSource = cells;
+	s_towerRows = rows;
+	s_towerCamera = camera;
+	s_towerKey = key;
+	const UBYTE *palette = s_tower.data + 8 + (colour % 30) * 32;
+	for(UWORD i = 0; i < 16; ++i) s_roomPal[i] = be16(palette + i * 2);
+	PROF_ADD(4);
+}
+
+static void towerTileSpan(UWORD tile, WORD x, WORD y, UWORD height, UWORD columns) {
+	if(!s_frameActive || tile >= 30 || (x & 7) || x < 0 || x + columns * 8 > GAME_W) return;
+	WORD end = y + (height > 8 ? 8 : height);
+	UWORD skip = y < 0 ? -y : 0;
+	if(y < 0) y = 0;
+	if(end > GAME_H) end = GAME_H;
+	if(y >= end) return;
+	addDirty(x + MARGIN, y + 8, x + MARGIN + columns * 8, end + 8);
+	const UBYTE *src = s_tower.data + 968 + tile * 40 + skip;
+	blitWait();
+	for(; y < end; ++y, ++src) {
+		UBYTE *dst = s_page->bm->Planes[0] + ROW(y + 8) + (x + MARGIN) / 8;
+		UBYTE mask = src[32], keep = (UBYTE)~mask;
+		for(UWORD c = 0; c < columns; ++c, ++dst) {
+			dst[0] = (dst[0] & keep) | src[0];
+			dst[PLANE_ROW] = (dst[PLANE_ROW] & keep) | src[8];
+			dst[2 * PLANE_ROW] = (dst[2 * PLANE_ROW] & keep) | src[16];
+			dst[3 * PLANE_ROW] = (dst[3 * PLANE_ROW] & keep) | src[24];
+			dst[4 * PLANE_ROW] &= keep;
+		}
+	}
+}
+
+void hwTowerTile(UWORD tile, WORD x, WORD y, UWORD height) {
+	towerTileSpan(tile, x, y, height, 1);
+}
+
+void hwTowerSpikes(WORD top, WORD bottom) {
+	/* drawtile3's height_subtract crops the bottom of the source; top clips at screen y=0. */
+	towerTileSpan(9, 0, -8 + top, 8, 40);
+	if(bottom > 0) towerTileSpan(8, 0, 230 - bottom, bottom, 40);
+}
+
 void hwRebuildPristine(const UWORD *cells) {
+	s_towerValid = 0;
 	/* display DMA off: with five lores planes the bitmap fetch steals most of the bus */
 	g_pCustom->dmacon = DMAF_RASTER;
 	blitWait();
@@ -754,14 +949,12 @@ void hwRebuildPristine(const UWORD *cells) {
 				mdst[5 * PLANE_ROW] = src[37];
 				mdst[6 * PLANE_ROW] = src[38];
 				mdst[7 * PLANE_ROW] = src[39];
-				__asm__ volatile(TP(0) TP(1) TP(2) TP(3) : "+a"(src) : "a"(dst) : "memory");
+				copyTile8(src, dst);
 			}
 		}
 	}
-	++s_gen;
-	if(!s_gen) {
-		s_gen = 1;
-	}
+	bakeWarp();
+	nextGeneration();
 	/* refresh both pages from the new layer (display is dark meanwhile) */
 	for(UBYTE i = 0; i < 2; ++i) {
 		copyRect(s_pristine, s_pages[i].bm, 0, WIDTH / 16 - 1, 0, HEIGHT);
@@ -798,6 +991,7 @@ UBYTE hwCreate(void) {
 		}
 	}
 	if(!loadAsset(&s_gfx, "data/roomgfx.pak", MEMF_ANY) ||
+		!loadAsset(&s_tower, "data/tower.bin", MEMF_ANY) ||
 		!loadAsset(&s_tiles[0], "data/tiles0.bin", MEMF_ANY) ||
 		!loadAsset(&s_tiles[1], "data/tiles1.bin", MEMF_ANY) ||
 		!loadAsset(&s_tiles[2], "data/tiles2.bin", MEMF_ANY) ||
@@ -809,6 +1003,8 @@ UBYTE hwCreate(void) {
 		!loadAsset(&s_font, "data/font.bin", MEMF_ANY)) {
 		return 1;
 	}
+	if(s_tower.size != 2168 || memcmp(s_tower.data, "V6TW", 4) ||
+		be16(s_tower.data + 4) != 1 || be16(s_tower.data + 6) != 30) return 1;
 	/* word-expanded 16 px wide masks for the blitter (8 px glyphs/tiles) */
 	s_fontW = memAlloc(256 * 16, MEMF_CHIP | MEMF_CLEAR);
 	s_tileW[0] = memAlloc(1200 * 16, MEMF_CHIP | MEMF_CLEAR);
@@ -929,5 +1125,6 @@ void hwDestroy(void) {
 		freeAsset(&s_tmasks[i]);
 	}
 	freeAsset(&s_gfx);
+	freeAsset(&s_tower);
 	s_ready = 0;
 }

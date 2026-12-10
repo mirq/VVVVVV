@@ -755,11 +755,20 @@ bool mapclass::collide(int x, int y, const bool invincible)
 #endif
     if (towermode)
     {
+#ifdef VVV_PORT
+        const int t = tower.at(x, y, 0); /* one lookup instead of up to four */
+        if (t >= 12 && t <= 27) return true;
+        if (invincible)
+        {
+            if (t >= 6 && t <= 11) return true;
+        }
+#else
         if (tower.at(x, y, 0) >= 12 && tower.at(x, y, 0) <= 27) return true;
         if (invincible)
         {
             if (tower.at(x, y, 0) >= 6 && tower.at(x, y, 0) <= 11) return true;
         }
+#endif
     }
     else if (tileset == 2)
     {

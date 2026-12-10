@@ -57,6 +57,21 @@ def check(levels, data, out):
                     assert palette[index] == (target if pixel[3] else 0), (i, tile, x, y)
                     assert bool(blob[32 + y] & (128 >> x)) == bool(pixel[3]), (i, tile, x, y)
             checked += 1
+    tower = (out / "tower.bin").read_bytes()
+    assert struct.unpack_from(">4sHH", tower) == (b"V6TW", 1, 30)
+    assert len(tower) == 8 + 30 * 32 + 30 * 40
+    for state in range(30):
+        palette = struct.unpack_from(">16H", tower, 8 + state * 32)
+        assert palette[0] == 0
+        for tile in range(30):
+            blob = tower[968 + tile * 40:1008 + tile * 40]
+            source = list(tiles[2][state * 30 + tile].getdata())
+            for y in range(8):
+                for x in range(8):
+                    pixel = source[y * 8 + x]
+                    index = sum(((blob[p * 8 + y] >> (7 - x)) & 1) << p for p in range(4))
+                    assert palette[index] == (ocs(pixel) if pixel[3] else 0), (state, tile, x, y)
+                    assert bool(blob[32 + y] & (128 >> x)) == bool(pixel[3]), (state, tile, x, y)
     for name, size in (("sprites", 32), ("flipsprites", 32), ("font", 8)):
         im = Image.open(data / "graphics" / (name + ".png")).convert("RGBA")
         blob = (out / (name + ".bin")).read_bytes()
@@ -71,7 +86,7 @@ def check(levels, data, out):
                     byte = blob[12 + f * size * size // 8 + y * size // 8 + x // 8]
                     assert bool(byte & (128 >> (x & 7))) == (im.getpixel((x0 + x, y0 + y))[3] >= 128)
     print(f"PASS: {len(rooms)} room metadata records; {checked} room/tile mappings; "
-          f"640 masks; reduced rooms {reduced}")
+          f"640 masks; 30 tower palettes x 30 tiles; reduced rooms {reduced}")
 
 
 def main():

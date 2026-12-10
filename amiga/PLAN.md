@@ -165,7 +165,12 @@ Changes so far (all host replays still identical tick by tick, 25/25):
 - [ ] Teleporter screen check.
 
 ### Phase 5 — Special zones
-- [ ] Tower scrolling, warp zone, lab, final level, Gravitron, intermissions.
+- [x] Tower renders (scrolling tiles3 layer, spikes, colour cycling through 30 palettes;
+      `tower.bin` V6TW), parallax backdrop dropped (`amiga/doc/screens/tower-*.png`).
+- [x] Warp-zone backgrounds 3/4/5 as palette-phase look-alikes (`warp-*.png`).
+- [x] Tower logic: POS_MOD fast path, single tower.at() per collide, inline tower probes in
+      checkwall: profiler 1,584k -> 522k cycles/tick; emulated A500 logic 6,818 -> 1,458 lines.
+- [ ] Lab backgrounds, final level colour changes, Gravitron, intermissions: not yet checked.
 
 ### Phase 6 — Audio
 Decision (2026-12-10): ProTracker arrangements cannot be generated automatically, and
@@ -218,6 +223,8 @@ plays effects only. Hand-made MODs can replace streaming later.
 | 2026-12-10 | Room draw 2549 -> 1449 lines | lead | FS-UAE A500 status line `DRAW 1449 L`, picture identical |
 | 2026-12-10 | Phase 3 full-game link started; agent moved from venice (out of credits) to anthropic/claude-sonnet-5, same session | amiga-mid-dev | partial platform layer in tree (amiga/game/src/platform) |
 | 2026-12-10 | Phase 3: full game boots on the A500 (agent's platform layer finished by lead after the agent's providers failed); overlay timing; KPrintF serial logging removed from release paths | amiga-mid-dev (venice, then failed on anthropic and default provider), lead | FS-UAE screenshots `game-*.png`; timings table above |
+| 2026-12-10 | Tower + warp rendering | amiga-code-expert-astra (stopped at its usage limit before reporting; work verified by lead) | lead: build OK, host replays 25/25, FS-UAE tower + normal room screenshots |
+| 2026-12-10 | Tower logic speed-ups | lead | profiler 1,584k -> 522k; overlay L 6818 -> 1458 |
 | 2026-12-10 | Audio verified (stream running in game), resume/volume fixes, -O2 for hot logic files (+5-8%, exe 639 KB) | lead | overlay MUS1; profiler platforms 580M->534M cycles |
 | 2026-12-10 | Gameplay verified in FS-UAE; stack switch; save write fix; debugstart.txt test hook | lead | screenshots game-welcome-aboard/walk/flip; overlay GS0 113,105 |
 | 2026-12-10 | Optimisation round 1 + m68kprof profiler | lead | profiler table above; host replays 25/25 identical; FS-UAE overlay numbers |

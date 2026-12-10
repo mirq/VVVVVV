@@ -1261,6 +1261,9 @@ void Graphics::draw_texture_part(SDL_Texture* image, const int x, const int y, c
 /* Amiga port: direct path into the retained-mode renderer (amiga/game/src/platform/sdl_amiga.cpp) */
 extern "C" bool vvv_grid_tile(SDL_Texture* texture, int t, int x, int y, int w, int h, int scalex, int scaley);
 extern "C" void vvv_stars(const SDL_Rect* stars, const int* speeds, int n);
+extern "C" void vvv_warp_background(int type, int colour, int phase);
+extern "C" void vvv_tower_map(const short* cells, int rows, int camera, int colour, int key);
+extern "C" void vvv_tower_spikes(int top, int bottom);
 extern "C" bool vvv_grid_tile_col(SDL_Texture* texture, int t, int x, int y, int w, int h, int r, int g, int b, int a, int scalex, int scaley);
 #endif
 
@@ -2385,6 +2388,15 @@ void Graphics::drawentity(const int i, const int yoff)
 
 void Graphics::drawbackground( int t )
 {
+#ifdef VVV_AMIGA
+    if (t >= 3 && t <= 5)
+    {
+        vvv_warp_background(t, rcol, t == 5 ? (backoffset + warpskip * 16) >> 3 : backoffset >> 2);
+        return;
+    }
+    /* The static tower hallway parallax is dropped with the scrolling tower backdrop. */
+    if (t >= 7 && t <= 9) return;
+#endif
     switch(t)
     {
     case 1:
@@ -2714,7 +2726,12 @@ void Graphics::drawbackground( int t )
 void Graphics::updatebackground(int t)
 {
 #ifdef VVV_AMIGA
-    if (t >= 3) return; /* warp backgrounds: Phase 5 */
+    if (t == 3 || t == 4)
+    {
+        /* Palette phases replace backgroundTexture + tempscroll and their 120-168 tile calls. */
+        backoffset = (backoffset + 3) & 15;
+        return;
+    }
 #endif
     switch (t)
     {
@@ -2968,6 +2985,12 @@ void Graphics::drawfinalmap(void)
 
 void Graphics::drawtowermap(void)
 {
+#ifdef VVV_AMIGA
+    vvv_tower_map(map.tower.minitowermode ? map.tower.minitower : map.tower.contents,
+        map.tower.minitowermode ? 100 : 700, map.ypos, towerbg.colstate,
+        (game.roomx << 8) | game.roomy);
+    return;
+#endif
     const int yoff = lerp(map.oldypos, map.ypos);
     for (int j = 0; j < 31; j++)
     {
@@ -2984,6 +3007,10 @@ void Graphics::drawtowermap(void)
 
 void Graphics::drawtowerspikes(void)
 {
+#ifdef VVV_AMIGA
+    vvv_tower_spikes(map.spikeleveltop, map.spikelevelbottom);
+    return;
+#endif
     int spikeleveltop = lerp(map.oldspikeleveltop, map.spikeleveltop);
     int spikelevelbottom = lerp(map.oldspikelevelbottom, map.spikelevelbottom);
     for (int i = 0; i < 40; i++)
@@ -3011,7 +3038,7 @@ void Graphics::drawtowerbackground(const TowerBG& bg_obj)
 void Graphics::updatetowerbackground(TowerBG& bg_obj)
 {
 #ifdef VVV_AMIGA
-    /* scrolling tile backgrounds (title, tower) are Phase 5; drawing 1280 tiles per tick is far too slow */
+    /* Parallax intentionally dropped; foreground tower motion/colours use the retained layer. */
     return;
 #endif
     if (bg_obj.bypos < 0) bg_obj.bypos += 120 * 8;

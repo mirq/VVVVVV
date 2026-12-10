@@ -51,6 +51,27 @@ def encode_tile(tile, palette, remap=None):
     return bytes(out)
 
 
+def tower_asset(tiles):
+    """One indexed tower tileset, 30 palettes: colour changes never redraw pixels."""
+    base = [0] + sorted({ocs(p) for tile in tiles[:30]
+                         for p in tile.getdata() if p[3]} - {0})
+    assert len(base) <= 16
+    palettes = []
+    for state in range(30):
+        mapping = {0: 0}
+        for tile in range(30):
+            for a, b in zip(tiles[tile].getdata(), tiles[tile + state * 30].getdata()):
+                assert a[3] == b[3], (state, tile, "tower opacity changed")
+                if a[3]:
+                    src, dst = ocs(a), ocs(b)
+                    assert src not in mapping or mapping[src] == dst, (state, tile, src)
+                    mapping[src] = dst
+        palettes.extend([mapping[c] for c in base] + [0] * (16 - len(base)))
+    return (struct.pack(">4sHH", b"V6TW", 1, 30) +
+            struct.pack(">480H", *palettes) +
+            b"".join(encode_tile(tile, base) for tile in tiles[:30]))
+
+
 def convert(levels, data, out):
     rooms, meta, tiles = read_rooms(levels / "rooms.pak"), room_metadata(levels), tile_images(data)
     palettes = [sorted(room_colours(v, m, tiles) - {0}) for v, m in zip(rooms, meta)]
@@ -98,6 +119,7 @@ def convert(levels, data, out):
                                     directory + b"".join(records))
     for ts, blobs in enumerate(variants):
         (out / f"tiles{ts}.bin").write_bytes(struct.pack(">4sHH", b"V6TL", 1, len(blobs)) + b"".join(blobs))
+    (out / "tower.bin").write_bytes(tower_asset(tiles[2]))
     if (levels / "rooms.pak").resolve() != (out / "rooms.pak").resolve():
         shutil.copyfile(levels / "rooms.pak", out / "rooms.pak")
     (out / "rooms-meta.json").write_text(json.dumps(meta, indent=1) + "\n")

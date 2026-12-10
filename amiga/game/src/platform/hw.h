@@ -30,6 +30,13 @@ UWORD hwRoomId(void);
 /* Rebuilds the pristine tile layer + opacity mask from cells (1200 entries: original tile id, 0 = none)
  * and refreshes both pages. Blanks the display for the duration. */
 void hwRebuildPristine(const UWORD *cells);
+/* Immutable 40-column tower map: only newly exposed scanlines are decoded on camera motion.
+ * key distinguishes the two minitowers (which share the same source array). */
+void hwTowerMap(const WORD *cells, UWORD rows, UWORD camera, UWORD colour, UWORD key);
+void hwTowerSpikes(WORD top, WORD bottom);
+void hwTowerTile(UWORD tile, WORD x, WORD y, UWORD height);
+/* Four spare room pens (12..15), never dynamic pens. Returns true if the baked pattern changed. */
+UBYTE hwWarpConfig(UBYTE type, UBYTE colour, UBYTE phase);
 
 /* Frame handling */
 void hwFrameBegin(UBYTE base);

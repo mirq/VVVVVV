@@ -32,6 +32,7 @@ add_custom_command(
   VERBATIM)
 set(GFX_OUTPUTS "${DATA_DIR}/rooms.pak" "${DATA_DIR}/roomgfx.pak"
   "${DATA_DIR}/tiles0.bin" "${DATA_DIR}/tiles1.bin" "${DATA_DIR}/tiles2.bin"
+  "${DATA_DIR}/tower.bin"
   "${DATA_DIR}/sprites.bin" "${DATA_DIR}/flipsprites.bin" "${DATA_DIR}/font.bin"
   "${DATA_DIR}/teleporter.bin" "${DATA_DIR}/minimap.bin"
   "${DATA_DIR}/gamecomplete.bin" "${DATA_DIR}/levelcomplete.bin"
@@ -152,7 +153,7 @@ target_compile_options(vvvvvv.elf PRIVATE
 # Hot game-logic files: speed over size (option to compare in the profiler)
 option(VVV_HOT_O2 "Compile Entity/Map/Logic/Ent at -O2 instead of -Os" ON)
 if(VVV_HOT_O2)
-  foreach(f Entity Map Logic Ent)
+  foreach(f Entity Map Logic Ent Tower)
     set_property(SOURCE "${VIEW_DIR}/${f}.cpp" APPEND PROPERTY COMPILE_OPTIONS "-O2")
   endforeach()
 endif()

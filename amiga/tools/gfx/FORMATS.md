@@ -92,14 +92,35 @@ sparse remapping is substantially smaller, not just a theoretical choice.
 Tower entries 422..425 use tiles3.png, NOT tiles2.png: `drawtowermap`,
 `updatetowerbackground`, and `drawtile3` select `tile + colstate*30`. These
 packs hold **colstate 0**; the report also checks all 30 states, including
-foreground+background combined (six nonblack colours). A future tower
-renderer must supply cycling palettes and combine masks/backgrounds. It must
+foreground+background combined (six nonblack colours). The scrolling renderer
+uses the supplemental V6TW asset below for a shared, cycling palette. It must
 not call `roompack_get()` for tower maps; use `roompack_load()` with their
 actual 4,000/4,000/4,800/28,000 lengths.
 
 Finalclass is **raw, unshifted** artwork: `Map::changefinalcol/finalat` is not
 simulated. One-way recolouring, animated backgrounds, conditional names and
 entity/platform tile changes also remain gameplay-renderer work.
+
+## `tower.bin` — V6TW
+
+The room-local V6RG palettes of tower entries 422..425 are intentionally
+unchanged (Panic Room, Final Challenge, background, main tower). Scrolling
+gameplay instead needs one consistent palette for all tower tiles and spikes.
+
+* Header: `"V6TW"`, u16 version=1, u16 colour_states=30.
+* Offset 8: 30 palettes of 16 big-endian OCS u16 words (960 bytes).
+* Offset 968: 30 base tiles, each the same 40-byte layout as V6TL.
+* Total: **2,168 bytes**, in any RAM. No additional chip bitmap is needed.
+
+Slot 0 is black; slots 1..6 are the six sorted nonblack colours of the whole
+colstate-0 tiles3 row. Their *roles*, not their numeric sort order, remain
+fixed in the other 29 palettes. The converter verifies that each original
+colour maps consistently to one colour in every other state, with identical
+opacity. `validate_gfx.py` decodes all **30 states x 30 tiles** and compares
+every pixel and mask against `tiles3.png`. Palette changes alone therefore
+reproduce the original tower foreground's colour cycling. The runtime drops
+the parallax backdrop (black), and treats map tile 0 as empty, not the opaque
+background tile stored at V6TW tile 0.
 
 ## `sprites.bin`, `flipsprites.bin`, `font.bin` — V6MS
 

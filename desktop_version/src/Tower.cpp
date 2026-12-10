@@ -19,6 +19,19 @@ towerclass::towerclass(void)
     loadmap();
 }
 
+#ifdef VVV_PORT
+/* POS_MOD costs two software divides on the 68000; the value is almost always in range. */
+static inline int pos_mod_fast(const int v, const int n)
+{
+    if (v >= 0 && v < n) return v;
+    return POS_MOD(v, n);
+}
+#undef POS_MOD
+#define POS_MOD(a, b) pos_mod_fast((a), (b))
+#undef TILE_IDX
+#define TILE_IDX(x, y) ((x) + ((y) << 5) + ((y) << 3))
+#endif
+
 int towerclass::backat(int xp, int yp, int yoff)
 {
     yp = (yp*8 + yoff) / 8;

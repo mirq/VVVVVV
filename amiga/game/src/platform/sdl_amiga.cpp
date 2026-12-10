@@ -7,7 +7,8 @@
  *    or filled rectangles in dynamic colour slots; ops before the foreground copy are "behind".
  *  - every other target (window, scrolling backgrounds, shake, ghost...) is ignored; copies between
  *    targets are no-ops (presenting = page flip).
- * Out of scope here: warp/tower/title scrolling backgrounds, screen shake, flip mode. */
+ * Tower maps use a batched immutable-map description and a scrolled pristine; warp backgrounds
+ * are baked patterns with four cycling pens. Tower/title parallax, shake and flip mode are dropped. */
 #include "SDL3/SDL.h"
 #include "KeyPoll.h"
 #include "hw.h"
@@ -78,6 +79,7 @@ static UWORD s_lastRoomUsed = 0xFFFF;
 static bool s_behind = false;
 static UBYTE s_frameBase = HW_BASE_BLACK;
 static UWORD s_drawn = 0;
+static UBYTE s_warpRequest, s_warpColour, s_warpPhase;
 extern "C" UWORD vvvLastRoomId; /* set by the roompack wrappers (amiga_main.c) */
 extern "C" void vvvPresent(void);
 
@@ -98,9 +100,10 @@ static void rebuildIfNeeded(void)
 {
     bool room = vvvLastRoomId != 0xFFFF && vvvLastRoomId != s_lastRoomUsed;
     bool changed = !s_cellsKnown || s_cellDiff != 0;
-    if (!room && !changed) return;
-    DBG("vvv: rebuild room=%ld changed=%ld\n", (long)vvvLastRoomId, (long)changed);
     if (room) { hwSetRoom(vvvLastRoomId); s_lastRoomUsed = vvvLastRoomId; }
+    bool background = hwWarpConfig(s_warpRequest, s_warpColour, s_warpPhase);
+    if (!room && !changed && !background) return;
+    DBG("vvv: rebuild room=%ld changed=%ld\n", (long)vvvLastRoomId, (long)changed);
     memcpy(s_cells, s_staging, sizeof(s_cells));
     s_cellsKnown = true;
     s_cellDiff = 0;
@@ -391,6 +394,37 @@ bool vvv_grid_tile(SDL_Texture* S, int t, int x, int y, int w, int h, int scalex
 }
 
 /* Starfield (Graphics::drawbackground case 1): stars are behind the tile layer. */
+void vvv_warp_background(int type, int colour, int phase)
+{
+    if (!isScreen(s_target)) return;
+    /* No drawing yet: foreground may not have been built for the new room. */
+    s_warpRequest = (UBYTE)type;
+    s_warpColour = (UBYTE)colour;
+    s_warpPhase = (UBYTE)phase;
+}
+
+void vvv_tower_map(const short* cells, int rows, int camera, int colour, int key)
+{
+    if (!isScreen(s_target)) return;
+    /* This replaces the 1,240 drawtile3 calls, NOT the game map or camera logic. Source
+     * arrays are immutable until loadlevel; the key also distinguishes the two minitowers. */
+    hwTowerMap(cells, (UWORD)rows, (UWORD)camera, (UWORD)colour, (UWORD)key);
+    ensureFrame(s_target);
+    s_behind = false;
+    s_drawn++;
+    /* Returning to any normal room must reload its palette/remap and pristine, even if its
+     * foreground texture survived a menu/tower transition without another roompack_get. */
+    s_cellsKnown = false;
+    s_lastRoomUsed = 0xFFFF;
+}
+
+void vvv_tower_spikes(int top, int bottom)
+{
+    if (!isScreen(s_target)) return;
+    ensureFrame(s_target);
+    hwTowerSpikes((WORD)top, (WORD)bottom);
+}
+
 void vvv_stars(const SDL_Rect* stars, const int* speeds, int n)
 {
     if (!isScreen(s_target)) return;
@@ -557,6 +591,8 @@ static bool renderInts(SDL_Texture* S, const int sx, const int sy, const int sw,
         return true;
     }
     if (!isScreen(s_target)) return true;
+    /* Ignored intermediate copies must not begin a frame before the tower updates its base. */
+    if (S->kind == K_OTHER || S->kind == K_ENTCOL) return true;
     ensureFrame(s_target);
 
     if (S->kind == K_FOREGROUND)
@@ -582,7 +618,12 @@ static bool renderInts(SDL_Texture* S, const int sx, const int sy, const int sw,
     switch (S->kind)
     {
     case K_TILES2:
-        return true; /* tower tiles: Phase 5 */
+    {
+        UWORD tile = (UWORD)((UWORD)(sy >> 3) * (UWORD)(S->w >> 3) + (sx >> 3));
+        if (sw == 8 && dw == 8 && sh == dh && !(sx & 7) && !(sy & 7))
+            hwTowerTile(tile % 30, (WORD)dx, (WORD)dy, (UWORD)sh);
+        break;
+    }
     case K_TILES0: case K_TILES1:
     {
         const unsigned char* tm = hwTileMask(S->kind == K_TILES0 ? 0 : 1);
@@ -680,6 +721,7 @@ void vvv_present(void)
     }
     { static unsigned n; if (n < 3 || (n % 20) == 0) DBG("vvv: present#%ld drawn=%ld base=%ld behind=%ld\n", (long)n, (long)s_drawn, (long)s_frameBase, (long)s_behind); n++; }
     vvvPresent();
+    s_warpRequest = 0; /* next gameplay frame must opt in; menus do not bake a background */
 }
 
 void vvv_keypoll_set(unsigned int code, int down);

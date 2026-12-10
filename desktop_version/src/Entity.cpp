@@ -4264,6 +4264,20 @@ static inline __attribute__((always_inline)) bool probe_solid(const unsigned cha
     if ((unsigned int) (x + 1) > 41u || (unsigned int) (y + 1) > 31u) return false;
     return (solid[(y + 1) * 42 + x + 1] >> bit) & 1;
 }
+
+/* tower-mode probe: same result as map.collide() -> towerclass::at(x, y, 0) */
+static inline __attribute__((always_inline)) bool probe_tower(const short* data, const int rows,
+    const int x, int y, const bool invincible)
+{
+    if (y < 0 || y >= rows) y = ((y % rows) + rows) % rows;
+    int t;
+    if (x >= 0 && x < 40) t = data[x + (y << 5) + (y << 3)];
+    else if (x == -1) t = data[(y << 5) + (y << 3)];
+    else if (x == 40) t = data[39 + (y << 5) + (y << 3)];
+    else t = 0;
+    if (t >= 12 && t <= 27) return true;
+    return invincible && t >= 6 && t <= 11;
+}
 #endif
 
 bool entityclass::checkwall(const bool invincible, const SDL_Rect& temprect, const vfloat dx, const vfloat dy, const int dr, const bool skipblocks, const bool skipdirblocks)
@@ -4280,7 +4294,11 @@ bool entityclass::checkwall(const bool invincible, const SDL_Rect& temprect, con
     const bool fast = map.solidmap_ok;
     const unsigned char* const probe_map = map.solidmap;
     const int probe_bit = invincible ? 1 : 0;
-#define MAP_COLLIDE(x, y, inv) (fast ? probe_solid(probe_map, probe_bit, x, y) : map.collide(x, y, inv))
+    const bool tower_fast = map.towermode;
+    const short* const tower_data = map.tower.minitowermode ? map.tower.minitower : map.tower.contents;
+    const int tower_rows = map.tower.minitowermode ? 100 : 700;
+#define MAP_COLLIDE(x, y, inv) (fast ? probe_solid(probe_map, probe_bit, x, y) : \
+    tower_fast ? probe_tower(tower_data, tower_rows, x, y, inv) : map.collide(x, y, inv))
 #else
 #define MAP_COLLIDE(x, y, inv) map.collide(x, y, inv)
 #endif
