@@ -123,7 +123,7 @@ endforeach()
 list(APPEND GAME_C_SRCS src/core/roompack.c)
 set(AMIGA_SRCS
   ${PLATFORM_DIR}/amiga_main.c ${PLATFORM_DIR}/amiga_libc.c ${PLATFORM_DIR}/vvv_alloc.c ${PLATFORM_DIR}/amiga_sys.c ${PLATFORM_DIR}/amiga_fs.c ${PLATFORM_DIR}/hw.c
-  ${PLATFORM_DIR}/prof.c ${PLATFORM_DIR}/prof_isr.c ${PLATFORM_DIR}/amiga_new.cpp ${PLATFORM_DIR}/sdl_amiga.cpp src/audio/paula.c)
+  ${PLATFORM_DIR}/prof.c ${PLATFORM_DIR}/prof_isr.c ${PLATFORM_DIR}/stack_switch.c ${PLATFORM_DIR}/amiga_new.cpp ${PLATFORM_DIR}/sdl_amiga.cpp src/audio/paula.c)
 
 add_executable(vvvvvv.elf ${GAME_CXX_SRCS} ${GAME_C_SRCS} ${AMIGA_SRCS})
 target_include_directories(vvvvvv.elf PRIVATE src/core src/audio ${PLATFORM_DIR}
@@ -131,7 +131,8 @@ target_include_directories(vvvvvv.elf PRIVATE src/core src/audio ${PLATFORM_DIR}
 target_compile_definitions(vvvvvv.elf PRIVATE VVV_PORT VVV_AMIGA)
 option(VVV_PERF_OVERLAY "Show the logic/render raster-line overlay from the start (F10/Help toggles)" OFF)
 # prof_isr.c holds a top-level asm interrupt wrapper that LTO cannot see into.
-set_source_files_properties(${PLATFORM_DIR}/prof_isr.c PROPERTIES COMPILE_OPTIONS "-fno-lto;-fno-whole-program")
+set_source_files_properties(${PLATFORM_DIR}/prof_isr.c ${PLATFORM_DIR}/stack_switch.c
+  PROPERTIES COMPILE_OPTIONS "-fno-lto;-fno-whole-program")
 option(VVV_PROFILE "Sampling profiler: 9 resets, 0 writes profile.bin (amiga/tools/prof_report.py)" OFF)
 if(VVV_PROFILE)
   target_compile_definitions(vvvvvv.elf PRIVATE VVV_PROFILE)

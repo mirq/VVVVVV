@@ -582,14 +582,31 @@ extern "C" void vvv_port_shutdown(void) { cleanup(); }
 /* New game positioned at room rx,ry, player x,y, gravity g (0 normal, 1 flipped), through the
  * game's own quicksave loader. Used by the m68k profiler bench (@start); the host build has
  * the same logic in host_main.cpp. */
+static int s_start_debug = 0;
+/* debugging aid for the platform overlays */
+extern "C" int vvv_port_debug_state(int what)
+{
+    switch (what)
+    {
+    case 0: return game.gamestate;
+    case 1: return game.roomx;
+    case 2: return game.roomy;
+    case 3: return s_start_debug;
+    default: return 0;
+    }
+}
+
 extern "C" bool vvv_port_start_at(int rx, int ry, int x, int y, int g)
 {
     game.start();
     game.saverx = rx; game.savery = ry; game.savex = x; game.savey = y; game.savegc = g;
     game.savedir = 1; game.savepoint = 0; game.lastsaved = 0; game.teleportscript = "";
     music.currentsong = -1; music.nicefade = false;
+    s_start_debug = 1;
     if (!game.savequick()) return false;
+    s_start_debug = 2;
     script.startgamemode(Start_MAINGAME_QUICKSAVE);
+    s_start_debug = 10 + game.gamestate;
     return true;
 }
 

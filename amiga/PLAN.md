@@ -123,7 +123,13 @@ because the same code also runs on little-endian Linux.
       Fast RAM gains only ~10%: the cost is CPU work in the original C++ code (logic and the
       text/sprite path through Graphics/font/SDL calls), not bus contention. About 6x over the
       25 Hz budget on a stock 68000.
-- [ ] Gameplay checks (walking, flipping, death/respawn, room changes) at usable speed.
+- [x] Gameplay runs on the emulated A500: walking, gravity flips, room name, starfield
+      (`amiga/doc/screens/game-welcome-aboard.png`, `game-walk.png`, `game-flip.png`).
+      Fixed on the way: KS 1.3's 4 KB default stack (the exe now switches to its own 64 KB
+      stack) and ACE's diskFileWrite byte count for writes >= 512 bytes (saves reported failure).
+- [ ] Speed: simple room ~1,050-1,175 lines per tick (25 Hz needs 624); the display side
+      (blits/restores competing with 5-plane DMA, room name redrawn every frame) is now larger
+      than the C++ side there.
 
 Decision (owner, 2026-12-10): **stock A500, optimise hard.**
 
@@ -205,6 +211,7 @@ plays effects only. Hand-made MODs can replace streaming later.
 | 2026-12-10 | Room draw 2549 -> 1449 lines | lead | FS-UAE A500 status line `DRAW 1449 L`, picture identical |
 | 2026-12-10 | Phase 3 full-game link started; agent moved from venice (out of credits) to anthropic/claude-sonnet-5, same session | amiga-mid-dev | partial platform layer in tree (amiga/game/src/platform) |
 | 2026-12-10 | Phase 3: full game boots on the A500 (agent's platform layer finished by lead after the agent's providers failed); overlay timing; KPrintF serial logging removed from release paths | amiga-mid-dev (venice, then failed on anthropic and default provider), lead | FS-UAE screenshots `game-*.png`; timings table above |
+| 2026-12-10 | Gameplay verified in FS-UAE; stack switch; save write fix; debugstart.txt test hook | lead | screenshots game-welcome-aboard/walk/flip; overlay GS0 113,105 |
 | 2026-12-10 | Optimisation round 1 + m68kprof profiler | lead | profiler table above; host replays 25/25 identical; FS-UAE overlay numbers |
 | 2026-12-10 | Release script + install README | lead | `dist.sh` produced VVVVVV.lha (207 KB, 52 files) |
 | 2026-12-10 | Paula audio driver (compile-only) | lead | Bartman -Wall -Wextra clean; .text 0x8ae bytes |

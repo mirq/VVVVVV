@@ -2,7 +2,10 @@
  * (25 Hz); the retained-mode renderer (sdl_amiga.cpp + hw.c) paints on the back page during the tick
  * and the page flips when the game presents. OS policy: the OS stays ALIVE (no systemUnuse): music
  * streams from disk through ACE's file API. */
+/* ACE's generic main() is renamed so main() below can run it on a bigger stack */
+#define main vvvAceMain
 #include <ace/generic/main.h>
+#undef main
 #include <ace/managers/key.h>
 #include <ace/managers/joy.h>
 #include <ace/utils/disk_file.h>
@@ -14,6 +17,8 @@
 #include "paula.h"
 #include "roompack.h"
 #include "prof.h"
+UBYTE *vvvFsLoad(const char *path, ULONG *len);
+void free(void *p);
 #include <bartman/gcc8_c_support.h>
 /* KPrintF goes to the serial port character by character with busy waits when not running
  * under Bartman's UAE: a few lines per frame cost thousands of raster lines. Debug only. */
@@ -132,7 +137,9 @@ static void drawOverlay(void) {
 	overlayLine(210, line);
 	{
 		extern UWORD g_hwFull, g_hwRects, g_hwBaseSwitch, g_hwBegins, g_hwWaitLines;
-		snprintf(line, sizeof(line), "W%u RECT%u CAL%u/%u", g_hwWaitLines, g_hwRects, s_calRegs, s_calMem);
+		extern int vvv_port_debug_state(int what);
+		snprintf(line, sizeof(line), "W%u R%u GS%d %d,%d D%d", g_hwWaitLines, g_hwRects,
+			vvv_port_debug_state(0), vvv_port_debug_state(1), vvv_port_debug_state(2), vvv_port_debug_state(3));
 		g_hwFull = g_hwRects = g_hwBaseSwitch = g_hwBegins = 0;
 	}
 	overlayLine(220, line);
@@ -274,6 +281,27 @@ void genericCreate(void) {
 	(void)chipBefore; (void)anyBefore;
 	s_nextTick = g_sTimerManager.uwFrameCounter;
 	profStart();
+	{
+		/* Testing aid: debugstart.txt next to the exe ("rx,ry,x,y[,gravity]") starts a new game
+		 * there instead of showing the title. Never shipped in release packages. */
+		extern UBYTE vvv_port_start_at(int rx, int ry, int x, int y, int g);
+		ULONG len = 0;
+		UBYTE *spec = vvvFsLoad("debugstart.txt", &len);
+		if(spec) {
+			int v[5] = {0, 0, 0, 0, 0}, k = 0, neg = 0, have = 0;
+			for(ULONG i = 0; i < len && k < 5; ++i) {
+				char c = (char)spec[i];
+				if(c == '-') neg = 1;
+				else if(c >= '0' && c <= '9') { v[k] = v[k] * 10 + (c - '0'); have = 1; }
+				else if(have) { if(neg) v[k] = -v[k]; ++k; neg = 0; have = 0; }
+			}
+			if(have && k < 5) { if(neg) v[k] = -v[k]; ++k; }
+			free(spec);
+			if(k >= 4) {
+				vvv_port_start_at(v[0], v[1], v[2], v[3], v[4]);
+			}
+		}
+	}
 #ifdef VVV_OVERLAY_DEFAULT
 	/* calibration: 10000 x dbra (10 cycles taken) = 100000 CPU cycles = 220 PAL lines when the
 	 * CPU is not slowed by DMA; and the same amount of memory reads from the code's RAM */
@@ -398,4 +426,30 @@ void roompack_fatal(const char *msg, int id) {
 	PutStr((STRPTR)msg);
 	PutStr((CONST_STRPTR)"\n");
 	exit(20);
+}
+
+/* ---- stack ----
+ * The original C++ code needs more than the 4 KB a Kickstart 1.3 Shell gives by default (a
+ * deep call chain while saving crashed with a Guru), and KS 1.3 has no StackSwap(), so main()
+ * switches to its own stack unless the Shell already provides one this big. */
+#define VVV_STACK_SIZE 65536UL
+int vvvCallOnStack(void *top, int (*fn)(void)); /* stack_switch.c */
+int main(void) {
+	struct Task *task = FindTask(0);
+	ULONG current = (ULONG)task->tc_SPUpper - (ULONG)task->tc_SPLower;
+	if(current >= VVV_STACK_SIZE) {
+		return vvvAceMain();
+	}
+	UBYTE *stack = AllocMem(VVV_STACK_SIZE, MEMF_ANY);
+	if(!stack) {
+		return vvvAceMain();
+	}
+	APTR oldLower = task->tc_SPLower, oldUpper = task->tc_SPUpper;
+	task->tc_SPLower = stack;
+	task->tc_SPUpper = stack + VVV_STACK_SIZE;
+	int result = vvvCallOnStack(stack + VVV_STACK_SIZE, vvvAceMain);
+	task->tc_SPLower = oldLower;
+	task->tc_SPUpper = oldUpper;
+	FreeMem(stack, VVV_STACK_SIZE);
+	return result;
 }

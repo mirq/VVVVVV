@@ -28,7 +28,17 @@ UBYTE vvvFsSave(const char *path, const UBYTE *data, ULONG len) {
 	if(!f) {
 		return 0;
 	}
-	ULONG w = fileWriteBytes(f, data, len);
+	/* ACE's diskFileWrite returns fwrite's item count (1), not bytes, for writes of 512 bytes
+	 * or more (ACE 5feb792), so write in smaller chunks to get a usable byte count. */
+	ULONG w = 0;
+	while(w < len) {
+		ULONG n = len - w > 256 ? 256 : len - w;
+		ULONG done = fileWriteBytes(f, data + w, n);
+		if(done != n) {
+			break;
+		}
+		w += n;
+	}
 	fileClose(f);
 	return w == len;
 }
