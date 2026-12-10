@@ -19,7 +19,7 @@ void hwDestroy(void);
 
 /* Assets (valid after hwCreate) */
 const UBYTE *hwSprites(UBYTE flipped); /* V6MS, 192 frames 32x32 */
-const UBYTE *hwFont(void);             /* V6MS, 256 frames 8x8 */
+const UBYTE *hwFont(void);             /* V6MS, hwFontCount() frames 8x8 */
 const UBYTE *hwTileMask(UBYTE set);    /* V6TM (set 0..2) */
 /* V6IM image by name ("teleporter", "levelcomplete", ...), or 0. */
 const UBYTE *hwImage(const char *name, ULONG *size);
@@ -71,6 +71,8 @@ void hwStars(UWORD n, const WORD *xs, const WORD *ys, const UBYTE *pens, UBYTE b
 UBYTE hwMaskBlit(const UBYTE *mask, UWORD rowBytes, UWORD w, UWORD h, WORD dx, WORD dy, UBYTE pen, UBYTE behind);
 /* word-expanded (16 px wide rows, chip) copies of the 8x8 font and tile masks for hwMaskBlit */
 const UBYTE *hwFontW(void);              /* glyph g at +g*16 */
+/* glyphs in font.bin (352: 0x00-0x7F, 0xA0-0x17F) */
+UWORD hwFontCount(void);
 const UBYTE *hwTileMaskW(UBYTE set);     /* tile t at +t*16, set 0/1 */
 /* 1bpp mask (rowBytes per row), source rect srcX/srcY/w/h, integer scale >= 1. */
 void hwMask(const UBYTE *mask, UWORD rowBytes, UWORD srcX, UWORD srcY, UWORD w, UWORD h,

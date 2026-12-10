@@ -72,12 +72,16 @@ def check(levels, data, out):
                     index = sum(((blob[p * 8 + y] >> (7 - x)) & 1) << p for p in range(4))
                     assert palette[index] == (ocs(pixel) if pixel[3] else 0), (state, tile, x, y)
                     assert bool(blob[32 + y] & (128 >> x)) == bool(pixel[3]), (state, tile, x, y)
+    repo_font = Path(__file__).resolve().parents[3] / "desktop_version" / "fonts" / "font.png"
     for name, size in (("sprites", 32), ("flipsprites", 32), ("font", 8)):
-        im = Image.open(data / "graphics" / (name + ".png")).convert("RGBA")
+        # the font comes from the game's own fonts/font.png, first 352 glyphs (make_masks.py)
+        src = repo_font if name == "font" else data / "graphics" / (name + ".png")
+        im = Image.open(src).convert("RGBA")
         blob = (out / (name + ".bin")).read_bytes()
         magic, version, count, width, height = struct.unpack_from(">4sHHHH", blob)
         assert (magic, version, width, height) == (b"V6MS", 1, size, size)
-        assert count == im.width // size * (im.height // size)
+        expect = im.width // size * (im.height // size)
+        assert count == (min(expect, 352) if name == "font" else expect)
         assert len(blob) == 12 + count * size * size // 8
         for f in range(count):
             x0, y0 = (f % (im.width // size)) * size, (f // (im.width // size)) * size

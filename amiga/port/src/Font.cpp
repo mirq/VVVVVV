@@ -110,14 +110,14 @@ static int glyph_idx(uint32_t cp)
 #ifdef VVV_AMIGA
 /* amiga/game/src/platform/sdl_amiga.cpp: whole-string drawing (one blit per plane) */
 extern "C" bool vvv_text_glyphs(const unsigned short* glyphs, int n, int x, int y,
-    unsigned char r, unsigned char g, unsigned char b, int outline);
+    unsigned char r, unsigned char g, unsigned char b, int outline, int scale);
 #endif
 
 void print(uint32_t flags, int x, int y, const char* text, uint8_t r, uint8_t g, uint8_t b)
 {
     if (s_fonttex == NULL) return;
 #ifdef VVV_AMIGA
-    if (scale_of(flags) == 1 && !graphics.flipmode)
+    if (scale_of(flags) <= 4 && !graphics.flipmode)
     {
         const int cen = ((flags >> 18) & 3);
         if (cen == 1 || cen == 2)
@@ -148,7 +148,7 @@ void print(uint32_t flags, int x, int y, const char* text, uint8_t r, uint8_t g,
             glyphs[n++] = (unsigned short)glyph_idx(cp);
         }
         if (!ended && *p == 0) ended = true; /* exactly 40 glyphs */
-        if (simple && ended && vvv_text_glyphs(glyphs, n, x, y, r, g, b, outline))
+        if (simple && ended && vvv_text_glyphs(glyphs, n, x, y, r, g, b, outline, scale_of(flags)))
         {
             return;
         }

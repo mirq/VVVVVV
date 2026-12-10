@@ -624,14 +624,15 @@ void vvv_stars(const SDL_Rect* stars, const int* speeds, int n)
 static UBYTE* s_textBuf;     /* chip: glyph mask */
 static UBYTE* s_textOutline; /* chip: dilated mask */
 
-/* [0] = 4-neighbour (PR_BOR), [1] = 8-neighbour (PR_FULLBOR) dilated glyphs, 256 x 30 bytes */
+/* [0] = 4-neighbour (PR_BOR), [1] = 8-neighbour (PR_FULLBOR) dilated glyphs, count x 30 bytes */
 static UBYTE* s_outlineGlyphs[2];
 static void buildOutlineGlyphs(int full)
 {
-    UBYTE* t = (UBYTE*)malloc(256 * 30);
+    const int count = hwFontCount();
+    UBYTE* t = (UBYTE*)malloc((size_t)count * 30);
     if (!t) return;
     const UBYTE* font = hwFont() + 12;
-    for (int g = 0; g < 256; g++)
+    for (int g = 0; g < count; g++)
     {
         /* glyph rows as 24-bit values: bits 23..16 left byte, 15..8 glyph, 7..0 right byte */
         ULONG rows[TEXT_ROWS];
@@ -660,16 +661,63 @@ static void clearTextRows(UBYTE* buf, UWORD bytes)
     for (UWORD r = 0; r < TEXT_ROWS; r++) memset(buf + r * TEXT_ROWBYTES, 0, bytes);
 }
 
-static bool textGlyphs(const UWORD* glyphs, int n, int x, int y, Uint8 r, Uint8 g, Uint8 b, int outline);
-bool vvv_text_glyphs(const UWORD* glyphs, int n, int x, int y, Uint8 r, Uint8 g, Uint8 b, int outline)
+static bool textGlyphs(const UWORD* glyphs, int n, int x, int y, Uint8 r, Uint8 g, Uint8 b, int outline, int scale = 1);
+/* scale 1-4 (PR_2X.. PR_4X); false: the caller draws glyph by glyph */
+bool vvv_text_glyphs(const UWORD* glyphs, int n, int x, int y, Uint8 r, Uint8 g, Uint8 b, int outline, int scale)
 {
     if (!isScreen(s_target) || n <= 0) return n <= 0;
+    if (scale < 1 || scale > 4 || (n + 2) * 8 * scale > 352) return false;
     ensureFrame(s_target);
     if (outline) (void)hwPen(0, 0, 0); /* same slot order as textGlyphs: black first */
-    hash4(0x7E47, ((ULONG)(UWORD)x << 16) | (UWORD)y, ((ULONG)hwPen(r, g, b) << 8) | (UBYTE)outline, (ULONG)n);
+    hash4(0x7E47 + (ULONG)scale, ((ULONG)(UWORD)x << 16) | (UWORD)y, ((ULONG)hwPen(r, g, b) << 8) | (UBYTE)outline, (ULONG)n);
     for (int i = 0; i < n; i++) hashMix(glyphs[i]);
     if (s_skip) return true;
-    return textGlyphs(glyphs, n, x, y, r, g, b, outline);
+    return textGlyphs(glyphs, n, x, y, r, g, b, outline, scale);
+}
+
+/* ---- scaled text: the 1x glyph and outline masks enlarged by whole pixels ----
+ * The original's scaled outline is the glyph drawn at offsets of +-scale pixels, which is the
+ * 1x outline enlarged, so both masks are built at 1x and then scaled. */
+#define BIG_ROWBYTES 48 /* (n + 2) * 8 * scale <= 352 pixels, + one word for shifted blits */
+#define BIG_ROWS (TEXT_ROWS * 4)
+static UBYTE* s_bigBuf; /* chip: [0] text, [1] outline */
+static ULONG* s_expand[5]; /* [scale][byte]: each bit repeated scale times, MSB first */
+static const ULONG* expandTable(int scale)
+{
+    if (s_expand[scale]) return s_expand[scale];
+    ULONG* t = (ULONG*)malloc(256 * sizeof(ULONG));
+    if (!t) return 0;
+    for (int v = 0; v < 256; v++)
+    {
+        ULONG o = 0;
+        for (int bit = 7; bit >= 0; bit--)
+            for (int k = 0; k < scale; k++) o = (o << 1) | ((v >> bit) & 1);
+        t[v] = o << (32 - 8 * scale); /* left-aligned in the long */
+    }
+    s_expand[scale] = t;
+    return t;
+}
+/* src: TEXT_ROWS rows of `bytes` bytes (stride TEXT_ROWBYTES) -> dst rows of bytes * scale bytes */
+static void scaleMask(const UBYTE* src, UWORD bytes, UBYTE* dst, int scale, const ULONG* tab)
+{
+    const UWORD outBytes = (UWORD)(bytes * scale);
+    for (int r = 0; r < TEXT_ROWS; r++)
+    {
+        UBYTE* d = dst + (r * scale) * BIG_ROWBYTES;
+        const UBYTE* sr = src + r * TEXT_ROWBYTES;
+        UBYTE* o = d;
+        for (UWORD i = 0; i < bytes; i++)
+        {
+            const ULONG e = tab[sr[i]];
+            o[0] = (UBYTE)(e >> 24);
+            if (scale > 1) o[1] = (UBYTE)(e >> 16);
+            if (scale > 2) o[2] = (UBYTE)(e >> 8);
+            if (scale > 3) o[3] = (UBYTE)e;
+            o += scale;
+        }
+        for (UWORD i = outBytes; i < BIG_ROWBYTES; i++) d[i] = 0;
+        for (int k = 1; k < scale; k++) memcpy(d + k * BIG_ROWBYTES, d, BIG_ROWBYTES);
+    }
 }
 /* the perf overlay draws on the finished frame, after the game's last render target change */
 bool vvv_overlay_text(const UWORD* glyphs, int n, int x, int y, Uint8 r, Uint8 g, Uint8 b)
@@ -677,8 +725,15 @@ bool vvv_overlay_text(const UWORD* glyphs, int n, int x, int y, Uint8 r, Uint8 g
     if (s_skip || !hwFrameActive() || n <= 0) return false;
     return textGlyphs(glyphs, n, x, y, r, g, b, 0);
 }
-static bool textGlyphs(const UWORD* glyphs, int n, int x, int y, Uint8 r, Uint8 g, Uint8 b, int outline)
+static bool textGlyphs(const UWORD* glyphs, int n, int x, int y, Uint8 r, Uint8 g, Uint8 b, int outline, int scale)
 {
+    const ULONG* tab = 0;
+    if (scale > 1)
+    {
+        if (!s_bigBuf) s_bigBuf = (UBYTE*)hwAllocChip(2 * BIG_ROWBYTES * BIG_ROWS + 4);
+        tab = expandTable(scale);
+        if (!s_bigBuf || !tab) return false;
+    }
     if (!s_textBuf)
     {
         s_textBuf = (UBYTE*)hwAllocChip(TEXT_ROWBYTES * TEXT_ROWS * 2 + 4); /* +4: shifted blits read one word past a row */
@@ -691,7 +746,7 @@ static bool textGlyphs(const UWORD* glyphs, int n, int x, int y, Uint8 r, Uint8 
     const UBYTE* font = hwFont() + 12;
     for (int i = 0; i < n; i++)
     {
-        const UBYTE* src = font + ((glyphs[i] < 256 ? glyphs[i] : '?') << 3);
+        const UBYTE* src = font + ((glyphs[i] < hwFontCount() ? glyphs[i] : '?') << 3);
         UBYTE* dst = s_textBuf + TEXT_ROWBYTES + 1 + i; /* row 1, byte column i + 1 */
         dst[0] = src[0]; dst[TEXT_ROWBYTES] = src[1]; dst[2 * TEXT_ROWBYTES] = src[2];
         dst[3 * TEXT_ROWBYTES] = src[3]; dst[4 * TEXT_ROWBYTES] = src[4];
@@ -699,7 +754,15 @@ static bool textGlyphs(const UWORD* glyphs, int n, int x, int y, Uint8 r, Uint8 
         dst[7 * TEXT_ROWBYTES] = src[7];
     }
     s_drawn++;
-    const int dx = x - 8, dy = y - 1, w = (n + 2) * 8;
+    const int dx = x - 8 * scale, dy = y - scale, w = (n + 2) * 8 * scale;
+    const UWORD rowBytes = scale > 1 ? BIG_ROWBYTES : TEXT_ROWBYTES, rows = (UWORD)(TEXT_ROWS * scale);
+    UBYTE* const textMask = scale > 1 ? s_bigBuf : s_textBuf;
+    UBYTE* const outlineMask = scale > 1 ? s_bigBuf + BIG_ROWBYTES * BIG_ROWS : s_textOutline;
+    if (scale > 1)
+    {
+        hwBlitIdle(); /* the big buffers may still be read by the previous string's blit */
+        scaleMask(s_textBuf, (UWORD)(n + 2), s_bigBuf, scale, tab);
+    }
     if (outline)
     {
         /* OR each glyph's pre-dilated mask (10 rows x 3 bytes: the pixel left of the glyph,
@@ -710,7 +773,7 @@ static bool textGlyphs(const UWORD* glyphs, int n, int x, int y, Uint8 r, Uint8 
         clearTextRows(s_textOutline, used);
         for (int i = 0; i < n; i++)
         {
-            const UBYTE* src = og + (glyphs[i] < 256 ? glyphs[i] : '?') * 30;
+            const UBYTE* src = og + (glyphs[i] < hwFontCount() ? glyphs[i] : '?') * 30;
             UBYTE* dst = s_textOutline + i; /* byte i = left neighbour of glyph byte i + 1 */
             for (UWORD row = 0; row < TEXT_ROWS; row++, src += 3, dst += TEXT_ROWBYTES)
             {
@@ -719,13 +782,14 @@ static bool textGlyphs(const UWORD* glyphs, int n, int x, int y, Uint8 r, Uint8 
                 dst[2] |= src[2];
             }
         }
+        if (scale > 1) scaleMask(s_textOutline, (UWORD)(n + 2), outlineMask, scale, tab);
         const UBYTE black = hwPen(0, 0, 0);
-        if (!hwMaskBlit(s_textOutline, TEXT_ROWBYTES, (UWORD)w, TEXT_ROWS, (WORD)dx, (WORD)dy, black, s_behind))
-            hwMask(s_textOutline, TEXT_ROWBYTES, 0, 0, (UWORD)w, TEXT_ROWS, (WORD)dx, (WORD)dy, 1, black, s_behind);
+        if (!hwMaskBlit(outlineMask, rowBytes, (UWORD)w, rows, (WORD)dx, (WORD)dy, black, s_behind))
+            hwMask(outlineMask, rowBytes, 0, 0, (UWORD)w, rows, (WORD)dx, (WORD)dy, 1, black, s_behind);
     }
     const UBYTE pen = hwPen(r, g, b);
-    if (!hwMaskBlit(s_textBuf, TEXT_ROWBYTES, (UWORD)w, TEXT_ROWS, (WORD)dx, (WORD)dy, pen, s_behind))
-        hwMask(s_textBuf, TEXT_ROWBYTES, 0, 0, (UWORD)w, TEXT_ROWS, (WORD)dx, (WORD)dy, 1, pen, s_behind);
+    if (!hwMaskBlit(textMask, rowBytes, (UWORD)w, rows, (WORD)dx, (WORD)dy, pen, s_behind))
+        hwMask(textMask, rowBytes, 0, 0, (UWORD)w, rows, (WORD)dx, (WORD)dy, 1, pen, s_behind);
     return true;
 }
 
@@ -860,6 +924,7 @@ static bool renderInts(SDL_Texture* S, const int sx, const int sy, const int sw,
     {
         const unsigned char* fp = hwFont();
         int glyph = (sy >> 3) * 16 + (sx >> 3);
+        if (glyph >= hwFontCount()) break;
         pen = hpen;
         if (!(scale == 1 && sw == 8 && sh == 8 && !(sx & 7) && !(sy & 7) &&
               hwMaskBlit(hwFontW() + glyph * 16, 2, 8, 8, dx, dy, pen, s_behind)))

@@ -214,8 +214,15 @@ Speed round 3 (2026-12-10, measured on the emulated A500 with the overlay's own 
 - [x] Mode starts checked in FS-UAE via debugstart.txt "mode N": final-level time trial
       (countdown, Go!), intermission 1 (Vitellary text boxes), lab and warp-zone time trials;
       Super Gravitron entrance (119,108) renders.
-- [ ] Gravitron gameplay, final level colour cycling, intermission 2, credits: not yet played
-      through.
+- [x] Super Gravitron plays (start 119,108): enemies, timer, colour-cycling background
+      (`amiga/doc/screens/gravitron.png`). It was ~34,700 render lines/frame because scaled
+      text (PR_2X..4X, titles and the timer) went glyph by glyph through the CPU scaler; the
+      whole-string path now scales the 1x glyph/outline masks by tables and draws one blit
+      each: ~2,500 lines/frame.
+- [x] Credits pages (`credits.png`). The font is now the game's own fonts/font.png (352 glyphs:
+      0x00-0x7F, 0xA0-0x17F) instead of data.zip's ASCII-only graphics/font.png: 'Pålsson'
+      and other accented names were blank.
+- [ ] Final level colour cycling, intermission 2: not yet played through.
 
 ### Phase 6 — Audio
 Decision (2026-12-10): ProTracker arrangements cannot be generated automatically, and
@@ -268,6 +275,7 @@ plays effects only. Hand-made MODs can replace streaming later.
 | 2026-12-10 | Room draw 2549 -> 1449 lines | lead | FS-UAE A500 status line `DRAW 1449 L`, picture identical |
 | 2026-12-10 | Phase 3 full-game link started; agent moved from venice (out of credits) to anthropic/claude-sonnet-5, same session | amiga-mid-dev | partial platform layer in tree (amiga/game/src/platform) |
 | 2026-12-10 | Phase 3: full game boots on the A500 (agent's platform layer finished by lead after the agent's providers failed); overlay timing; KPrintF serial logging removed from release paths | amiga-mid-dev (venice, then failed on anthropic and default provider), lead | FS-UAE screenshots `game-*.png`; timings table above |
+| 2026-12-10 | Scaled text in one blit (Gravitron 34,700 -> 2,500 lines), full font, Gravitron + credits checked | lead | FS-UAE screenshots; validate_gfx PASS (352 glyphs) |
 | 2026-12-10 | Frame-skip resync fix, lab backdrop/boxes, teleporter + mode starts checked | lead | host replays 25/25; FS-UAE lab 17% -> ~36% game speed, title/room/lab/Gravitron/teleporter/time trials/intermission screenshots |
 | 2026-12-10 | Platform strips in one blit, row-table wall probes | lead | host replays 25/25; FS-UAE platform room OK |
 | 2026-12-10 | Packed block rectangles, in-place platform updates, divide-free tile colours | lead | host replays 25/25; FS-UAE moving-platform room OK; platforms 415k -> 383k |

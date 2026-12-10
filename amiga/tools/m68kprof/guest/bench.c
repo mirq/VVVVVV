@@ -102,7 +102,7 @@ typedef struct { unsigned char *data; unsigned long size; } Asset;
 static Asset s_sprites[2], s_font, s_tmask[3], s_images[8];
 static const char *const s_imageNames[8] = {"teleporter", "minimap", "gamecomplete", "levelcomplete",
 	"flipgamecomplete", "fliplevelcomplete", "ending", "elephant"};
-static unsigned char s_fontW[256 * 16], s_tileW[2][1200 * 16];
+static unsigned char s_fontW[352 * 16], s_tileW[2][1200 * 16];
 static UBYTE s_frameActive;
 ULONG g_hwProf[6];
 UWORD g_hwProfN[3];
@@ -175,6 +175,7 @@ UBYTE hwMaskBlit(const UBYTE *mask, UWORD rowBytes, UWORD w, UWORD h, WORD dx, W
 	return 1;
 }
 const UBYTE *hwFontW(void) { return s_fontW; }
+UWORD hwFontCount(void) { return s_font.data ? (UWORD)((s_font.data[6] << 8) | s_font.data[7]) : 0; }
 const UBYTE *hwTileMaskW(UBYTE set) { return s_tileW[set & 1]; }
 void hwMask(const UBYTE *mask, UWORD rowBytes, UWORD srcX, UWORD srcY, UWORD w, UWORD h,
 	WORD dx, WORD dy, UBYTE scale, UBYTE pen, UBYTE behind) {

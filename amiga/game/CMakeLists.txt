@@ -24,6 +24,8 @@ file(GLOB LEVEL_SOURCES CONFIGURE_DEPENDS
   "${REPO_ROOT}/desktop_version/src/Tower.cpp")
 file(GLOB GFX_TOOLS CONFIGURE_DEPENDS "${TOOLS}/gfx/*.py")
 file(GLOB SOURCE_PNGS CONFIGURE_DEPENDS "${VVVVVV_DATA}/graphics/*.png")
+# the font comes from the game's own fonts/font.png (make_masks.py)
+list(APPEND SOURCE_PNGS "${REPO_ROOT}/desktop_version/fonts/font.png")
 add_custom_command(
   OUTPUT "${LEVEL_DIR}/rooms.pak" "${LEVEL_DIR}/rooms.json"
   COMMAND "${Python3_EXECUTABLE}" "${TOOLS}/levels/extract_rooms.py"

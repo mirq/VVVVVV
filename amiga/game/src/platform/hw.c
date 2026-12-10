@@ -78,6 +78,7 @@ static Asset s_gfx, s_tiles[3], s_tmasks[3], s_sprites[2], s_font, s_images[10],
 static const char *const s_imageNames[10] = {"teleporter", "levelcomplete", "minimap", "elephant",
 	"gamecomplete", "fliplevelcomplete", "flipgamecomplete", "ending", "", ""};
 static UBYTE *s_fontW, *s_tileW[2]; /* chip, word-expanded masks */
+static UWORD s_fontCount; /* glyphs in font.bin */
 static const UBYTE *s_record;
 static UWORD s_roomId;
 static const UBYTE *s_tilePtr[TILE_LIMIT];
@@ -164,6 +165,7 @@ ULONG hwOtherFree(void) { return AvailMem(MEMF_ANY) - AvailMem(MEMF_CHIP); }
 const UBYTE *hwSprites(UBYTE flipped) { return s_sprites[flipped & 1].data; }
 const UBYTE *hwFont(void) { return s_font.data; }
 const UBYTE *hwFontW(void) { return s_fontW; }
+UWORD hwFontCount(void) { return s_fontCount; }
 const UBYTE *hwTileMaskW(UBYTE set) { return s_tileW[set & 1]; }
 void hwBlitIdle(void) { blitWait(); }
 const UBYTE *hwTileMask(UBYTE set) { return s_tmasks[set % 3].data; }
@@ -1165,15 +1167,16 @@ UBYTE hwCreate(void) {
 	if(s_tower.size != 2168 || memcmp(s_tower.data, "V6TW", 4) ||
 		be16(s_tower.data + 4) != 1 || be16(s_tower.data + 6) != 30) return 1;
 	/* word-expanded 16 px wide masks for the blitter (8 px glyphs/tiles) */
-	s_fontW = memAlloc(256 * 16, MEMF_CHIP | MEMF_CLEAR);
+	s_fontCount = be16(s_font.data + 6);
+	s_fontW = memAlloc((ULONG)s_fontCount * 16, MEMF_CHIP | MEMF_CLEAR);
 	s_tileW[0] = memAlloc(1200 * 16, MEMF_CHIP | MEMF_CLEAR);
 	s_tileW[1] = memAlloc(1200 * 16, MEMF_CHIP | MEMF_CLEAR);
 	if(!s_fontW || !s_tileW[0] || !s_tileW[1]) {
 		return 5;
 	}
-	for(UWORD g = 0; g < 256; ++g) {
+	for(UWORD g = 0; g < s_fontCount; ++g) {
 		for(UBYTE r = 0; r < 8; ++r) {
-			s_fontW[g * 16 + r * 2] = s_font.data[12 + g * 8 + r];
+			s_fontW[(ULONG)g * 16 + r * 2] = s_font.data[12 + (ULONG)g * 8 + r];
 		}
 	}
 	for(UBYTE set = 0; set < 2; ++set) {
@@ -1279,7 +1282,7 @@ void hwDestroy(void) {
 	for(UBYTE i = 0; i < 10; ++i) {
 		freeAsset(&s_images[i]);
 	}
-	if(s_fontW) memFree(s_fontW, 256 * 16);
+	if(s_fontW) memFree(s_fontW, (ULONG)s_fontCount * 16);
 	if(s_tileW[0]) memFree(s_tileW[0], 1200 * 16);
 	if(s_tileW[1]) memFree(s_tileW[1], 1200 * 16);
 	freeAsset(&s_font);
