@@ -2888,15 +2888,45 @@ static void rendermap(void)
 
 #ifdef VVV_AMIGA
 /* Amiga port: unexplored cells merged into rectangles (vertical runs of identical horizontal
- * runs), each drawn as one striped blit instead of up to 400 covered.png images. */
+ * runs), each drawn as one striped blit instead of up to 400 covered.png images. The rectangle
+ * list is cached until the explored rooms or the map view change. */
 extern "C" void vvv_map_fog(int x, int y, int w, int h);
+/* the library memcmp is a byte loop: compare longwords when both buffers are even (68000) */
+static bool same_bytes(const void* a, const void* b, size_t n)
+{
+    const unsigned char* pa = (const unsigned char*)a;
+    const unsigned char* pb = (const unsigned char*)b;
+    if (!(((size_t)pa | (size_t)pb) & 1))
+    {
+        for (; n >= 4; n -= 4, pa += 4, pb += 4)
+        {
+            if (*(const uint32_t*)pa != *(const uint32_t*)pb) return false;
+        }
+    }
+    for (; n; n--) if (*pa++ != *pb++) return false;
+    return true;
+}
 static void rendermapfog(void)
 {
     const MapRenderData data = map.get_render_data();
+    enum { MAX_RUNS = 32, MAX_RECTS = 160 };
+    static bool cache_valid = false;
+    static bool cache_explored[SDL_arraysize(map.explored)] __attribute__((aligned(4)));
+    static int cache_key[7];
+    static short rects[MAX_RECTS][4];
+    static int nrects = 0;
+    const int key[7] = {data.startx, data.starty, data.width, data.height, data.zoom, data.xoff, data.yoff};
+    if (cache_valid && same_bytes(cache_key, key, sizeof(key))
+        && same_bytes(cache_explored, map.explored, sizeof(cache_explored)))
+    {
+        for (int r = 0; r < nrects; r++) vvv_map_fog(rects[r][0], rects[r][1], rects[r][2], rects[r][3]);
+        return;
+    }
+    nrects = 0;
+    bool overflow = false;
     const int cw = 12 * data.zoom, ch = 9 * data.zoom;
-    enum { MAX_RUNS = 32 };
     struct Run { short i0, i1, j0; };
-    Run open[MAX_RUNS], cur[MAX_RUNS], next[MAX_RUNS];
+    Run open[MAX_RUNS], cur[MAX_RUNS];
     int nopen = 0;
     const int jend = data.starty + data.height;
     for (int j = data.starty; j <= jend; j++)
@@ -2914,7 +2944,6 @@ static void rendermapfog(void)
             }
         }
         /* open rectangles continue when this row has the identical run; others end here */
-        int nnext = 0;
         for (int k = 0; k < nopen; k++)
         {
             bool cont = false;
@@ -2929,15 +2958,25 @@ static void rendermapfog(void)
             }
             if (!cont)
             {
-                vvv_map_fog(data.xoff + 40 + (open[k].i0 - data.startx) * cw,
-                    data.yoff + 21 + (open[k].j0 - data.starty) * ch,
-                    (open[k].i1 - open[k].i0) * cw, (j - open[k].j0) * ch);
+                const int rx = data.xoff + 40 + (open[k].i0 - data.startx) * cw;
+                const int ry = data.yoff + 21 + (open[k].j0 - data.starty) * ch;
+                const int rw = (open[k].i1 - open[k].i0) * cw, rh = (j - open[k].j0) * ch;
+                vvv_map_fog(rx, ry, rw, rh);
+                if (nrects < MAX_RECTS)
+                {
+                    rects[nrects][0] = (short)rx; rects[nrects][1] = (short)ry;
+                    rects[nrects][2] = (short)rw; rects[nrects][3] = (short)rh;
+                    nrects++;
+                }
+                else overflow = true;
             }
         }
-        for (int c = 0; c < ncur; c++) next[nnext++] = cur[c];
-        for (int k = 0; k < nnext; k++) open[k] = next[k];
-        nopen = nnext;
+        for (int c = 0; c < ncur; c++) open[c] = cur[c];
+        nopen = ncur;
     }
+    cache_valid = !overflow;
+    SDL_memcpy(cache_key, key, sizeof(key));
+    SDL_memcpy(cache_explored, map.explored, sizeof(cache_explored));
 }
 #else
 static void rendermapfog(void)

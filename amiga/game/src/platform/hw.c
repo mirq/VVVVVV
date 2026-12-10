@@ -165,6 +165,7 @@ const UBYTE *hwSprites(UBYTE flipped) { return s_sprites[flipped & 1].data; }
 const UBYTE *hwFont(void) { return s_font.data; }
 const UBYTE *hwFontW(void) { return s_fontW; }
 const UBYTE *hwTileMaskW(UBYTE set) { return s_tileW[set & 1]; }
+void hwBlitIdle(void) { blitWait(); }
 const UBYTE *hwTileMask(UBYTE set) { return s_tmasks[set % 3].data; }
 const UBYTE *hwImage(const char *name, ULONG *size) {
 	for(UBYTE i = 0; i < 8; ++i) {
@@ -177,6 +178,10 @@ const UBYTE *hwImage(const char *name, ULONG *size) {
 	}
 	return 0;
 }
+
+static void hwWaitFlip(void);
+static volatile UBYTE s_flipPending; /* a flip is queued for the next vertical blank */
+static UWORD s_palNext[32];          /* colours the vertical-blank handler writes with it */
 
 /* ------------------------------------------------------------------ blitter helpers */
 
@@ -279,6 +284,7 @@ static void addDirty(WORD x0, WORD y0, WORD x1, WORD y1) {
 
 void hwFrameBegin(UBYTE base) {
 	PROF_T0();
+	hwWaitFlip(); /* the back page is still on screen until the queued flip happens */
 	tBitMap *bm = s_buffer->pBack;
 	s_page = pageOf(bm);
 	++g_hwBegins;
@@ -381,6 +387,10 @@ void hwBeginPensOnly(void) {
 /* A skipped frame that turned out to differ: keep showing the current page with its palette
  * (the colour slots of the new frame may not match it) and only keep the frame pacing. */
 void hwPresentNothing(void) {
+	if(s_flipPending) {
+		hwWaitFlip();
+		return;
+	}
 	ULONG w0 = hwRasterStamp();
 	vPortWaitForEnd(s_vport);
 	g_hwWaitLines = hwRasterDelta(w0);
@@ -393,26 +403,55 @@ void hwPresentUnchanged(void) {
 	hwFramePresent();
 }
 
+/* ---- deferred flip ----
+ * hwFramePresent() queues the page flip (ACE swaps the copper list; the hardware picks it up
+ * at the next vertical blank) and the palette, and returns at once: the next tick's logic
+ * runs while the old page is still on screen. The vertical-blank handler writes the queued
+ * colours (so page and colours change in the same blank) and clears s_flipPending.
+ * hwWaitFlip() must be called before anything draws into a page or touches the copper list
+ * again. */
+
+static void vblankHandler(
+	REGARG(volatile tCustom *pCustom, "a0"), REGARG(volatile void *pData, "a1")
+) {
+	(void)pData;
+	if(s_flipPending) {
+		for(UBYTE i = 0; i < 32; ++i) {
+			pCustom->color[i] = s_palNext[i];
+		}
+		s_flipPending = 0;
+	}
+}
+
+static void hwWaitFlip(void) {
+	if(!s_flipPending) {
+		return;
+	}
+	ULONG w0 = hwRasterStamp();
+	while(s_flipPending) {
+	}
+	g_hwWaitLines += hwRasterDelta(w0);
+}
+
 void hwFramePresent(void) {
 	if(!s_frameActive) {
 		return;
 	}
 	PROF_T0();
+	hwWaitFlip();
 	for(UBYTE i = 0; i < 16; ++i) {
-		s_vport->pPalette[i] = dimWord(s_warpType && i >= 12 ? warpColour(i - 12) : s_roomPal[i]);
-		s_vport->pPalette[16 + i] = dimWord(i < s_nDyn ? s_dynPal[i] : 0);
+		UWORD room = dimWord(s_warpType && i >= 12 ? warpColour(i - 12) : s_roomPal[i]);
+		UWORD dyn = dimWord(i < s_nDyn ? s_dynPal[i] : 0);
+		s_vport->pPalette[i] = room;
+		s_vport->pPalette[16 + i] = dyn;
+		s_palNext[i] = room;
+		s_palNext[16 + i] = dyn;
 	}
 	blitWait();
+	g_hwWaitLines = 0;
 	viewProcessManagers(s_view);
 	copProcessBlocks();
-	{
-		ULONG w0 = hwRasterStamp();
-		vPortWaitForEnd(s_vport);
-		g_hwWaitLines = hwRasterDelta(w0);
-	}
-	/* the palette registers are only written by viewLoad: do it now, in the vertical blank that
-	 * precedes the first frame showing the page we just finished (flip + colours change together) */
-	viewUpdateGlobalPalette(s_view);
+	s_flipPending = 1;
 	s_frameActive = 0;
 	PROF_ADD(1);
 }
@@ -1182,6 +1221,7 @@ UBYTE hwCreate(void) {
 	viewProcessManagers(s_view);
 	copProcessBlocks();
 	viewLoad(s_view);
+	systemSetInt(INTB_VERTB, vblankHandler, 0);
 	s_ready = 1;
 	return 0;
 }
@@ -1206,6 +1246,10 @@ void hwDestroy(void) {
 			memFree(s_chipAllocs[i].p, s_chipAllocs[i].size);
 			s_chipAllocs[i].p = 0;
 		}
+	}
+	if(s_ready) {
+		systemSetInt(INTB_VERTB, 0, 0);
+		s_flipPending = 0;
 	}
 	if(s_view) {
 		blitWait();

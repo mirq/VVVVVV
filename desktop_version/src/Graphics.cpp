@@ -1264,6 +1264,7 @@ extern "C" void vvv_stars(const SDL_Rect* stars, const int* speeds, int n);
 extern "C" void vvv_warp_background(int type, int colour, int phase);
 extern "C" void vvv_tower_map(const short* cells, int rows, int camera, int colour, int key);
 extern "C" void vvv_tower_spikes(int top, int bottom);
+extern "C" bool vvv_textbox_border(int x, int y, int w, int h, int r, int g, int b);
 extern "C" bool vvv_grid_tile_col(SDL_Texture* texture, int t, int x, int y, int w, int h, int r, int g, int b, int a, int scalex, int scaley);
 #endif
 
@@ -1467,6 +1468,14 @@ void Graphics::drawpixeltextbox(
     int k;
 
     fill_rect(x, y, w, h, r / 6, g / 6, b / 6);
+
+#ifdef VVV_AMIGA
+    /* the border as one renderer call (amiga/game/src/platform/sdl_amiga.cpp) */
+    if (vvv_textbox_border(x, y, w, h, r, g, b))
+    {
+        return;
+    }
+#endif
 
     /* Horizontal tiles */
     for (k = 0; k < w / 8 - 2; ++k)

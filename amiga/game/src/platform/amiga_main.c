@@ -76,6 +76,12 @@ void vvv_sfx_play(int sfx) {
 /* ---- perf (PAL raster lines) ---- */
 static ULONG s_tStart, s_tLogic;
 static UWORD s_logicLines, s_renderLines, s_tickLines, s_maxTick, s_ticks;
+#ifndef VVV_MAX_SKIP
+#define VVV_MAX_SKIP 2 /* logic-only ticks in a row before a frame is drawn regardless */
+#endif
+static ULONG s_skippedTotal;
+static ULONG s_overlaySum;
+static UBYTE s_tickRenders = 1; /* the current tick draws a frame */
 static ULONG s_sumTick, s_sumLogic, s_sumRender;
 static UWORD s_lastTick, s_lastLogic, s_lastRender;
 #ifndef VVV_OVERLAY_DEFAULT
@@ -105,10 +111,16 @@ void vvv_perf_mark(int what) {
 		s_renderLines = hwRasterDelta(s_tLogic);
 		s_tickLines = hwRasterDelta(s_tStart);
 		if(s_overlay) {
+			/* the overlay's own cost (drawn in this tick's present, if any) */
 			s_renderLines -= s_overlayLines < s_renderLines ? s_overlayLines : s_renderLines;
 			s_tickLines -= s_overlayLines < s_tickLines ? s_overlayLines : s_tickLines;
+			s_overlaySum += s_overlayLines;
+			s_overlayLines = 0;
 		}
-		s_lastTick = s_tickLines; s_lastLogic = s_logicLines; s_lastRender = s_renderLines;
+		if(s_tickRenders) {
+			/* the overlay shows drawn ticks only (logic-only ticks are cheap) */
+			s_lastTick = s_tickLines; s_lastLogic = s_logicLines; s_lastRender = s_renderLines;
+		}
 		++s_ticks;
 		s_sumTick += s_tickLines; s_sumLogic += s_logicLines; s_sumRender += s_renderLines;
 		if(s_tickLines > s_maxTick) {
@@ -144,9 +156,10 @@ static void drawOverlay(void) {
 	{
 		extern UWORD g_hwFull, g_hwRects, g_hwBaseSwitch, g_hwBegins, g_hwWaitLines;
 		extern int vvv_port_debug_state(int what);
-		snprintf(line, sizeof(line), "W%u R%u GS%d %d,%d MUS%d", g_hwWaitLines, g_hwRects,
-			vvv_port_debug_state(0), vvv_port_debug_state(1), vvv_port_debug_state(2),
-			s_audio ? (int)paulaMusicIsPlaying() : -1);
+		/* S logic-only ticks, K ticks, V PAL frames (game speed = 2K/V), O overlay lines (its own
+		 * cost, excluded from L/R/T), W wait for the flip, GS game state */
+		snprintf(line, sizeof(line), "S%lu K%u V%u O%lu W%u GS%d", s_skippedTotal, s_ticks,
+			g_sTimerManager.uwFrameCounter, s_overlaySum, g_hwWaitLines, vvv_port_debug_state(0));
 		g_hwFull = g_hwRects = g_hwBaseSwitch = g_hwBegins = 0;
 	}
 	overlayLine(220, line);
@@ -206,6 +219,17 @@ static const struct { UBYTE ace; ULONG sdl; } s_keys[] = {
 	{KEY_O, 'o'}, {KEY_P, 'p'}, {KEY_Q, 'q'}, {KEY_R, 'r'}, {KEY_S, 's'}, {KEY_T, 't'}, {KEY_U, 'u'},
 	{KEY_V, 'v'}, {KEY_W, 'w'}, {KEY_X, 'x'}, {KEY_Y, 'y'}, {KEY_Z, 'z'},
 };
+/* Key presses are latched until the next poll: ACE only keeps the current state, so a tap that
+ * starts and ends while a slow frame is drawn would otherwise never reach the game. */
+extern void onRawKeyInput(UBYTE ubRawKey); /* ACE's handler (key.c) */
+static volatile UBYTE s_keyLatch[128];
+static void latchingKeyInput(UBYTE ubRawKey) {
+	if(!(ubRawKey & 0x80)) {
+		s_keyLatch[ubRawKey & 0x7F] = 1;
+	}
+	onRawKeyInput(ubRawKey);
+}
+
 static void pollInput(void) {
 	keyProcess();
 	joyProcess();
@@ -215,7 +239,8 @@ static void pollInput(void) {
 	UBYTE joyD = joyCheck(JOY1_DOWN), joyF = joyCheck(JOY1_FIRE), joyF2 = joyCheck(JOY1_FIRE2);
 	for(UBYTE i = 0; i < sizeof(s_keys) / sizeof(s_keys[0]); ++i) {
 		/* joystick (port 2): directions = cursors, fire = flip/action (space), fire 2 = map (enter) */
-		UBYTE down = keyCheck(s_keys[i].ace);
+		UBYTE down = keyCheck(s_keys[i].ace) | s_keyLatch[s_keys[i].ace];
+		s_keyLatch[s_keys[i].ace] = 0;
 		switch(s_keys[i].sdl) {
 			case SDLK_LEFT_: down |= joyL; break;
 			case SDLK_RIGHT_: down |= joyR; break;
@@ -265,6 +290,7 @@ void genericCreate(void) {
 		return;
 	}
 	keyCreate();
+	systemSetKeyInputHandler(latchingKeyInput);
 	joyOpen();
 	s_inputReady = 1;
 	DBG("vvv: rooms ok\n");
@@ -381,12 +407,28 @@ void genericProcess(void) {
 	}
 	paulaUpdate();
 	UWORD now = g_sTimerManager.uwFrameCounter;
-	if((WORD)(now - (UWORD)s_nextTick) >= 0) {
+	WORD late = (WORD)(now - (UWORD)s_nextTick);
+	if(late >= 0) {
+		/* Frame skipping: when a whole tick (2 frames) behind, run the logic without drawing, at
+		 * most VVV_MAX_SKIP ticks in a row, so the game keeps its speed and the display rate
+		 * drops instead. */
+		static UBYTE s_skipped;
+		UBYTE render = 1;
+		if(late >= 2 && s_skipped < VVV_MAX_SKIP) {
+			render = 0;
+			++s_skipped;
+			++s_skippedTotal;
+		}
+		else {
+			s_skipped = 0;
+		}
+		s_tickRenders = render;
 		pollInput();
-		vvv_port_tick(1);
-		/* 25 Hz: next tick two frames after this one was due; resynchronise if we fell behind */
+		vvv_port_tick(render);
+		/* 25 Hz: next tick two frames after this one was due; resynchronise only when far
+		 * behind (loading, room rebuilds), so that skipped ticks can catch up */
 		s_nextTick = (UWORD)(s_nextTick + 2);
-		if((WORD)(g_sTimerManager.uwFrameCounter - (UWORD)s_nextTick) > 2) {
+		if((WORD)(g_sTimerManager.uwFrameCounter - (UWORD)s_nextTick) > 8) {
 			s_nextTick = g_sTimerManager.uwFrameCounter;
 		}
 	}
@@ -404,8 +446,8 @@ void genericDestroy(void) {
 			snprintf(line, sizeof(line), "free after init: chip=%lu other=%lu\n", s_chipAfter, s_otherAfter);
 			fileWriteStr(file, line);
 			if(s_ticks) {
-				snprintf(line, sizeof(line), "ticks=%u avg lines: logic=%lu render=%lu tick=%lu max tick=%u (312 lines per PAL frame, tick budget 624)\n",
-					s_ticks, s_sumLogic / s_ticks, s_sumRender / s_ticks, s_sumTick / s_ticks, s_maxTick);
+				snprintf(line, sizeof(line), "ticks=%u avg lines: logic=%lu render=%lu tick=%lu max tick=%u (312 lines per PAL frame, tick budget 624), logic-only ticks %lu\n",
+					s_ticks, s_sumLogic / s_ticks, s_sumRender / s_ticks, s_sumTick / s_ticks, s_maxTick, s_skippedTotal);
 				fileWriteStr(file, line);
 			}
 			fileClose(file);

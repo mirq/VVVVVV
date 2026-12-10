@@ -97,13 +97,13 @@ static bool s_pendingClear;
 static ULONG s_frameHash, s_lastHash;
 static UBYTE s_stableFrames;
 static bool s_skip, s_frameOpen;
-static inline void hashMix(ULONG v)
+static inline __attribute__((always_inline)) void hashMix(ULONG v)
 {
     /* rotate + xor + add: no 32-bit multiply (that is a __mulsi3 call on the 68000) */
     const ULONG h = (s_frameHash << 5) | (s_frameHash >> 27);
     s_frameHash = (h ^ v) + 0x9E3779B9UL;
 }
-static inline void hash4(ULONG a, ULONG b, ULONG c, ULONG d)
+static inline __attribute__((always_inline)) void hash4(ULONG a, ULONG b, ULONG c, ULONG d)
 {
     hashMix(a); hashMix(b); hashMix(c); hashMix(d);
 }
@@ -464,6 +464,97 @@ void vvv_tower_map(const short* cells, int rows, int camera, int colour, int key
      * foreground texture survived a menu/tower transition without another roompack_get. */
     s_cellsKnown = false;
     s_lastRoomUsed = 0xFFFF;
+}
+
+/* Graphics::drawpixeltextbox border (tiles 40-47 of tiles/white, all in one colour): one hash and
+ * one pen for the whole box, and each side drawn as one blit of the side's tile repeated (built
+ * in a chip buffer) instead of up to ~100 separate 8x8 tile blits. The body fill is still drawn
+ * by the caller (fill_rect). Returns false when the target is not the screen; the caller then
+ * draws the tiles itself. */
+static void boxTile(const unsigned char* tm, UWORD count, int x, int y, int t, UBYTE pen)
+{
+    if (t >= count) return;
+    if (!hwMaskBlit(hwTileMaskW(0) + t * 16, 2, 8, 8, x, y, pen, s_behind))
+        hwMask(tm + 12 + t * 8, 1, 0, 0, 8, 8, x, y, 1, pen, s_behind);
+}
+enum { STRIP_H_BYTES = 416, STRIP_V_BYTES = 512 };
+static UBYTE* s_strips; /* chip: 2 horizontal strips, then 2 vertical ones */
+/* n copies of tile t side by side (8 rows) or stacked (rowBytes 2); zero padded */
+static void boxStrip(const unsigned char* tm, UWORD count, int x, int y, int t, int n, bool vertical,
+    UBYTE* buf, UBYTE pen)
+{
+    if (n <= 0 || t >= count) return;
+    const unsigned char* rows = tm + 12 + t * 8;
+    if (!vertical)
+    {
+        const UWORD rowBytes = (UWORD)(((n * 8 + 15) >> 4) << 1);
+        if (rowBytes * 8 > STRIP_H_BYTES) { for (int k = 0; k < n; k++) boxTile(tm, count, x + k * 8, y, t, pen); return; }
+        for (int r = 0; r < 8; r++)
+        {
+            UBYTE* d = buf + r * rowBytes;
+            for (int k = 0; k < n; k++) d[k] = rows[r];
+            for (int k = n; k < rowBytes; k++) d[k] = 0;
+        }
+        if (!hwMaskBlit(buf, rowBytes, (UWORD)(n * 8), 8, x, y, pen, s_behind))
+            for (int k = 0; k < n; k++) boxTile(tm, count, x + k * 8, y, t, pen);
+    }
+    else
+    {
+        const int h = n * 8;
+        if (h * 2 > STRIP_V_BYTES) { for (int k = 0; k < n; k++) boxTile(tm, count, x, y + k * 8, t, pen); return; }
+        for (int r = 0; r < h; r++) { buf[r * 2] = rows[r & 7]; buf[r * 2 + 1] = 0; }
+        if (!hwMaskBlit(buf, 2, 8, (UWORD)h, x, y, pen, s_behind))
+            for (int k = 0; k < n; k++) boxTile(tm, count, x, y + k * 8, t, pen);
+    }
+}
+bool vvv_textbox_border(int x, int y, int w, int h, int r, int g, int b)
+{
+    if (!isScreen(s_target) || w < 16 || h < 16) return false;
+    ensureFrame(s_target);
+    const UBYTE pen = hwPen((Uint8)r, (Uint8)g, (Uint8)b);
+    hash4(0xB0C5, ((ULONG)(UWORD)x << 16) | (UWORD)y, ((ULONG)(UWORD)w << 16) | (UWORD)h, pen);
+    if (s_skip) return true;
+    s_drawn++;
+    const unsigned char* tm = hwTileMask(0);
+    const UWORD count = be16(tm + 6);
+    if (!s_strips) s_strips = (UBYTE*)hwAllocChip(2 * STRIP_H_BYTES + 2 * STRIP_V_BYTES);
+    if (s_strips)
+    {
+        hwBlitIdle(); /* the strips of the previous box may still be read by the blitter */
+        const int nh = w / 8 - 2, nv = h / 8 - 2;
+        boxStrip(tm, count, x + 8, y, 41, nh, false, s_strips, pen);
+        boxStrip(tm, count, x + 8, y + h - 8, 46, nh, false, s_strips + STRIP_H_BYTES, pen);
+        boxStrip(tm, count, x, y + 8, 43, nv, true, s_strips + 2 * STRIP_H_BYTES, pen);
+        boxStrip(tm, count, x + w - 8, y + 8, 44, nv, true, s_strips + 2 * STRIP_H_BYTES + STRIP_V_BYTES, pen);
+    }
+    else
+    {
+        for (int k = 0; k < w / 8 - 2; ++k)
+        {
+            boxTile(tm, count, x + 8 + k * 8, y, 41, pen);
+            boxTile(tm, count, x + 8 + k * 8, y + h - 8, 46, pen);
+        }
+        for (int k = 0; k < h / 8 - 2; ++k)
+        {
+            boxTile(tm, count, x, y + 8 + k * 8, 43, pen);
+            boxTile(tm, count, x + w - 8, y + 8 + k * 8, 44, pen);
+        }
+    }
+    if (w & 7)
+    {
+        boxTile(tm, count, x + w - 16, y, 41, pen);
+        boxTile(tm, count, x + w - 16, y + h - 8, 46, pen);
+    }
+    if (h & 7)
+    {
+        boxTile(tm, count, x, y + h - 16, 43, pen);
+        boxTile(tm, count, x + w - 8, y + h - 16, 44, pen);
+    }
+    boxTile(tm, count, x, y, 40, pen);
+    boxTile(tm, count, x + w - 8, y, 42, pen);
+    boxTile(tm, count, x, y + h - 8, 45, pen);
+    boxTile(tm, count, x + w - 8, y + h - 8, 47, pen);
+    return true;
 }
 
 /* map fog rectangle (Render.cpp rendermapfog, merged unexplored cells): covered.png is

@@ -56,6 +56,8 @@ UBYTE hwPen(UBYTE r, UBYTE g, UBYTE b);
 
 /* Primitives. `behind` = draw only where the tile layer is transparent. */
 /* two-colour vertical stripes (even/odd columns), map fog; never behind the tile layer */
+/* wait until the blitter is idle (before rewriting a chip buffer a blit may still read) */
+void hwBlitIdle(void);
 void hwFillStripes(WORD x, WORD y, WORD w, WORD h, UBYTE penEven, UBYTE penOdd);
 void hwFill(WORD x, WORD y, WORD w, WORD h, UBYTE pen, UBYTE behind);
 void hwPixel(WORD x, WORD y, UBYTE pen, UBYTE behind);

@@ -592,6 +592,12 @@ extern "C" int vvv_port_debug_state(int what)
     case 1: return game.roomx;
     case 2: return game.roomy;
     case 3: return s_start_debug;
+    case 4: return game.mapheld;
+    case 5: return graphics.menuoffset;
+    case 6: return graphics.resumegamemode;
+    case 7: return (int) graphics.fademode;
+    case 8: return game.press_map;
+    case 9: return key.isDown(13);
     default: return 0;
     }
 }

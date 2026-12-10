@@ -137,11 +137,18 @@ void print(uint32_t flags, int x, int y, const char* text, uint8_t r, uint8_t g,
         uint32_t cp;
         /* one line only; multi-line strings go the per-glyph way below */
         bool simple = strchr(text, '\n') == NULL;
-        while (simple && n < 40 && (cp = UTF8_next(&p)))
+        /* UTF8_next() steps past the terminator when it returns 0, so the end is noted here
+         * (testing *p afterwards read the byte after the string and sent most strings down the
+         * slow per-glyph path) */
+        bool ended = false;
+        while (simple && n < 40)
         {
+            cp = UTF8_next(&p);
+            if (cp == 0) { ended = true; break; }
             glyphs[n++] = (unsigned short)glyph_idx(cp);
         }
-        if (simple && *p == 0 && vvv_text_glyphs(glyphs, n, x, y, r, g, b, outline))
+        if (!ended && *p == 0) ended = true; /* exactly 40 glyphs */
+        if (simple && ended && vvv_text_glyphs(glyphs, n, x, y, r, g, b, outline))
         {
             return;
         }

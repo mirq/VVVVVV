@@ -166,6 +166,7 @@ void hwFill(WORD x, WORD y, WORD w, WORD h, UBYTE pen, UBYTE behind) {
 	(void)x; (void)y; (void)w; (void)h; (void)pen; (void)behind;
 }
 void hwPixel(WORD x, WORD y, UBYTE pen, UBYTE behind) { (void)x; (void)y; (void)pen; (void)behind; }
+void hwBlitIdle(void) {}
 void hwFillStripes(WORD x, WORD y, WORD w, WORD h, UBYTE penEven, UBYTE penOdd) { (void)x; (void)y; (void)w; (void)h; (void)penEven; (void)penOdd; }
 void hwStars(UWORD n, const WORD *xs, const WORD *ys, const UBYTE *pens, UBYTE behind) { (void)n; (void)xs; (void)ys; (void)pens; (void)behind; }
 UBYTE hwMaskBlit(const UBYTE *mask, UWORD rowBytes, UWORD w, UWORD h, WORD dx, WORD dy, UBYTE pen, UBYTE behind) {
@@ -299,7 +300,12 @@ int main(void) {
 			tok = end;
 		}
 		for(unsigned long t = 0; t < n && tick < maxTicks; ++t, ++tick) {
-			for(unsigned a = 0; a < NACT; ++a) vvv_set_key(s_actions[a].code, held[a]);
+			/* ENTER and MAP share a key code: a key is down when any of its actions is held */
+			for(unsigned a = 0; a < NACT; ++a) {
+				int down = 0;
+				for(unsigned b = 0; b < NACT; ++b) if(held[b] && s_actions[b].code == s_actions[a].code) down = 1;
+				vvv_set_key(s_actions[a].code, down);
+			}
 			vvv_port_tick(1);
 		}
 	}

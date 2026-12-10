@@ -158,6 +158,22 @@ Changes so far (all host replays still identical tick by tick, 25/25):
 - emulated A500 (intro, raster lines per tick): logic 1,092 -> 780-814, render work
   ~2,800 -> ~1,160.
 
+Speed round 3 (2026-12-10, measured on the emulated A500 with the overlay's own cost removed):
+- Frame skipping: when a whole tick behind, logic runs without drawing (at most 2 ticks in a
+  row), so game speed holds and the display rate drops instead.
+- Deferred flip: present queues the page flip and palette; a vertical-blank handler writes the
+  colours; the wait moved to the next frame start, so the next tick's logic overlaps it
+  (present 326 -> ~35 lines).
+- Simple room: ~1,450 lines/tick (game at ~43% speed) -> ~606 lines/tick (full 25 Hz logic,
+  ~10 drawn frames/s).
+- Text: Font.cpp's whole-string path tested the byte after the string's terminator, so most
+  strings fell back to per-glyph drawing (x5 with outlines). Intro 435k -> 293k cycles/tick.
+- Text-box borders: one hash/pen per box and one blit per side (strip buffer) instead of
+  ~100 tile calls; map frame mask blits 214 -> 38.
+- Map: fog rectangles cached; map render (logic side) 1.18M -> 190k cycles/tick.
+- Key presses latched between polls (a tap during a slow frame is no longer lost).
+- Bench fix: ENTER and MAP share key 13 and the later one released it every tick.
+
 ### Phase 4 — Story and UI
 - [x] Scripts and cutscenes (intro), text boxes, outlined room names, quick/tele saves.
 - [x] Map screen: striped 'covered' fog as merged rectangles (one blit per plane each),
@@ -165,8 +181,7 @@ Changes so far (all host replays still identical tick by tick, 25/25):
       hashed; after two identical frames only the flip is done). A changed map frame went from
       ~47,000 to ~3,100-10,600 raster lines; unchanged frames cost nothing
       (`amiga/doc/screens/map-fog.png`).
-- [ ] Input: a key tap shorter than one (slow) frame is lost; latch presses from ACE's key
-      interrupt if this shows up on real hardware.
+- [x] Input: key presses are latched between polls (taps during slow frames reach the game).
 - [x] Key labels in prompts ("[ Press ACTION to Start ]", ENTER/ESC/R) from the port's
       ButtonGlyphs; the "levels" main-menu item is hidden (custom levels dropped).
 - [ ] Teleporter screen check.
@@ -230,6 +245,7 @@ plays effects only. Hand-made MODs can replace streaming later.
 | 2026-12-10 | Room draw 2549 -> 1449 lines | lead | FS-UAE A500 status line `DRAW 1449 L`, picture identical |
 | 2026-12-10 | Phase 3 full-game link started; agent moved from venice (out of credits) to anthropic/claude-sonnet-5, same session | amiga-mid-dev | partial platform layer in tree (amiga/game/src/platform) |
 | 2026-12-10 | Phase 3: full game boots on the A500 (agent's platform layer finished by lead after the agent's providers failed); overlay timing; KPrintF serial logging removed from release paths | amiga-mid-dev (venice, then failed on anthropic and default provider), lead | FS-UAE screenshots `game-*.png`; timings table above |
+| 2026-12-10 | Speed round 3: frame skipping, deferred flip, text fast-path fix, box borders, map caching, key latch | lead | host replays 25/25; FS-UAE title/menu/intro/gameplay/map; simple room ~1,450 -> ~606 lines/tick |
 | 2026-12-10 | Button labels, levels menu item hidden | lead | FS-UAE title/menu screenshots; host replays identical apart from the menu-cursor field |
 | 2026-12-10 | Map screen speed + fog pattern, static-frame skipping | lead | FS-UAE: title, menu, gameplay, map open/close OK; overlay R 47,204 -> 3,141 |
 | 2026-12-10 | Tower + warp rendering | amiga-code-expert-astra (stopped at its usage limit before reporting; work verified by lead) | lead: build OK, host replays 25/25, FS-UAE tower + normal room screenshots |
