@@ -85,6 +85,8 @@ static const UBYTE *s_tilePtr[TILE_LIMIT];
 static UWORD s_roomPal[16];
 static UWORD s_dynPal[16];
 static UBYTE s_nDyn;
+/* dynamic slots holding the sprite stars' colours this frame (bits 1,2,5,6 = COLOR17/18/21/22) */
+static UWORD s_starSlots;
 static UBYTE s_dim;
 static UBYTE s_minterm[2][2]; /* [penbit][behind] -> blitter minterm */
 static UBYTE s_ready;
@@ -190,6 +192,15 @@ void hwBackdrop(UBYTE r, UBYTE g, UBYTE b) {
 	s_backdrop = (WORD)((s_ocsLevel[r] << 8) | (s_ocsLevel[g] << 4) | s_ocsLevel[b]);
 }
 static volatile UBYTE s_flipPending;
+/* Starfield in hardware sprites (channels 0-3): free to display, behind the playfield (shows
+ * through colour 0). Double-buffered lists; the vertical-blank handler points the sprite DMA at
+ * the list of the page on screen. */
+#define SPR_CH 4
+#define SPR_PER_CH 48
+#define SPR_WORDS (SPR_PER_CH * 6 + 2)
+static UWORD *s_sprBuf[2][SPR_CH], *s_sprBlank;
+static UBYTE s_sprBack, s_sprReady;
+static volatile UBYTE s_sprShow = 0xFF, s_sprNext = 0xFF;
 /* Flip mode: the whole picture upside down, as the original's final vertical flip. The display
  * starts at the page's last row and a negative modulo walks the rows upwards: no drawing cost.
  * The game area (rows 8-247 of 256) maps onto itself. */
@@ -367,6 +378,8 @@ void hwFrameBegin(UBYTE base) {
 	s_page->base = base;
 	s_page->gen = s_gen;
 	s_nDyn = 0;
+	s_starSlots = 0;
+	s_sprReady = 0;
 	s_dim = 0;
 	s_frameActive = 1;
 	PROF_ADD(0);
@@ -398,6 +411,8 @@ static UWORD warpColour(UWORD slot) {
 void hwBeginPensOnly(void) {
 	s_backdrop = -1;
 	s_nDyn = 0;
+	s_starSlots = 0;
+	s_sprReady = 0;
 	s_dim = 0;
 }
 
@@ -436,7 +451,15 @@ static void vblankHandler(
 		for(UBYTE i = 0; i < 32; ++i) {
 			pCustom->color[i] = s_palNext[i];
 		}
+		s_sprShow = s_sprNext;
 		s_flipPending = 0;
+	}
+	if(s_sprBlank) {
+		/* sprite DMA pointers advance while displaying: set them again every frame */
+		const UBYTE show = s_sprShow;
+		for(UBYTE c = 0; c < 8; ++c) {
+			pCustom->sprpt[c] = (show != 0xFF && c < SPR_CH) ? (APTR)s_sprBuf[show][c] : (APTR)s_sprBlank;
+		}
 	}
 }
 
@@ -459,7 +482,7 @@ void hwFramePresent(void) {
 	for(UBYTE i = 0; i < 16; ++i) {
 		UWORD room = dimWord(s_warpType && i >= 12 ? warpColour(i - 12) :
 			(i == 0 && s_backdrop >= 0) ? (UWORD)s_backdrop : s_roomPal[i]);
-		UWORD dyn = dimWord(i < s_nDyn ? s_dynPal[i] : 0);
+		UWORD dyn = dimWord((i < s_nDyn || (s_starSlots >> i) & 1) ? s_dynPal[i] : 0);
 		s_vport->pPalette[i] = room;
 		s_vport->pPalette[16 + i] = dyn;
 		s_palNext[i] = room;
@@ -470,6 +493,13 @@ void hwFramePresent(void) {
 	viewProcessManagers(s_view);
 	applyFlip();
 	copProcessBlocks();
+	if(s_sprReady) {
+		s_sprNext = s_sprBack;
+		s_sprBack ^= 1;
+	}
+	else {
+		s_sprNext = 0xFF;
+	}
 	s_flipPending = 1;
 	s_frameActive = 0;
 	PROF_ADD(1);
@@ -509,10 +539,13 @@ UBYTE hwPen(UBYTE r, UBYTE g, UBYTE b) {
 			return i;
 		}
 	}
-	for(UBYTE i = 0; i < s_nDyn; ++i) {
-		if(s_dynPal[i] == rgb) {
+	for(UBYTE i = 0; i < 16; ++i) {
+		if((i < s_nDyn || (s_starSlots >> i) & 1) && s_dynPal[i] == rgb) {
 			return 16 + i;
 		}
+	}
+	while(s_nDyn < 16 && ((s_starSlots >> s_nDyn) & 1)) {
+		++s_nDyn; /* sprite star colours */
 	}
 	if(s_nDyn < 16) {
 		s_dynPal[s_nDyn] = rgb;
@@ -611,6 +644,104 @@ static void fillBlit(WORD bx0, WORD by0, WORD bx1, WORD by1, UBYTE pen, UBYTE be
 
 /* 2x2 stars (Graphics::drawbackground case 1) in one tight loop; positions are kept per page
  * and restored from the pristine layer at the next frame start (no dirty rectangles). */
+/* 2x2 stars as sprite segments: n stars at game x/y, bright[i] = light grey. Returns 0 when the
+ * sprites cannot be used this frame (buffers missing, or the colour slots are already taken),
+ * the caller then draws them with hwStars. */
+UBYTE hwStarSprites(UWORD n, const WORD *xs, const WORD *ys, const UBYTE *bright) {
+	if(!s_frameActive || !s_sprBlank) {
+		return 0;
+	}
+	/* COLOR17/18 (sprites 0/1) and COLOR21/22 (sprites 2/3) */
+	static const UBYTE slots[4] = {1, 2, 5, 6};
+	for(UBYTE k = 0; k < 4; ++k) {
+		if(slots[k] < s_nDyn) {
+			return 0;
+		}
+	}
+	s_starSlots = (1 << 1) | (1 << 2) | (1 << 5) | (1 << 6);
+	s_dynPal[1] = s_dynPal[5] = 0x222;
+	s_dynPal[2] = s_dynPal[6] = 0x555;
+	/* order by screen line: the stars keep their line and only move sideways, so last frame's
+	 * order is kept and re-sorted (nearly sorted: about one compare per star). Stars that are
+	 * off the game area get the line 0x7FFF and are skipped. */
+	static UBYTE s_order[64];
+	static UWORD s_orderN;
+	WORD line[64];
+	if(n > 64) n = 64;
+	const WORD top = (WORD)s_view->ubPosY + (WORD)s_vport->uwOffsY;
+	for(UWORD i = 0; i < n; ++i) {
+		/* rows 230+ are the room-name bar: an opaque black fill in the original, colour 0 here,
+		 * which sprites would show through */
+		if(xs[i] < 0 || xs[i] > GAME_W - 2 || ys[i] < 0 || ys[i] > 228) {
+			line[i] = 0x7FFF;
+			continue;
+		}
+		WORD row = ys[i] + 8;
+		if(s_displayFlip) {
+			row = (HEIGHT - 1) - row - 1;
+		}
+		line[i] = top + row;
+	}
+	if(s_orderN != n) {
+		for(UWORD i = 0; i < n; ++i) s_order[i] = (UBYTE)i;
+		s_orderN = n;
+	}
+	for(UWORD k = 1; k < n; ++k) {
+		const UBYTE id = s_order[k];
+		const WORD v = line[id];
+		UWORD j = k;
+		while(j > 0 && line[s_order[j - 1]] > v) {
+			s_order[j] = s_order[j - 1];
+			--j;
+		}
+		s_order[j] = id;
+	}
+	UWORD m = n;
+	while(m > 0 && line[s_order[m - 1]] == 0x7FFF) {
+		--m;
+	}
+	UWORD *w[SPR_CH];
+	WORD freeFrom[SPR_CH];
+	UBYTE count[SPR_CH];
+	for(UBYTE c = 0; c < SPR_CH; ++c) {
+		w[c] = s_sprBuf[s_sprBack][c];
+		freeFrom[c] = 0;
+		count[c] = 0;
+	}
+	UBYTE c = 0;
+	for(UWORD k = 0; k < m; ++k) {
+		const WORD v = line[s_order[k]];
+		/* a channel whose previous star ended (one free line for the control words) */
+		UBYTE tries = 0;
+		while(tries < SPR_CH && (freeFrom[c] > v || count[c] >= SPR_PER_CH)) {
+			c = (UBYTE)((c + 1) & (SPR_CH - 1));
+			++tries;
+		}
+		if(tries == SPR_CH) {
+			continue; /* no channel free on this line: the star is not shown this frame */
+		}
+		const UBYTE i = s_order[k];
+		const UWORD h = (UWORD)(128 + xs[i]);
+		const UWORD vstop = (UWORD)(v + 2);
+		UWORD *p = w[c];
+		*p++ = (UWORD)(((v & 0xFF) << 8) | ((h >> 1) & 0xFF));
+		*p++ = (UWORD)(((vstop & 0xFF) << 8) | (((UWORD)v >> 8) & 1) << 2 | ((vstop >> 8) & 1) << 1 | (h & 1));
+		const UWORD a = bright[i] ? 0 : 0xC000, b = bright[i] ? 0xC000 : 0;
+		*p++ = a; *p++ = b;
+		*p++ = a; *p++ = b;
+		w[c] = p;
+		freeFrom[c] = (WORD)(vstop + 1);
+		++count[c];
+		c = (UBYTE)((c + 1) & (SPR_CH - 1));
+	}
+	for(UBYTE ch = 0; ch < SPR_CH; ++ch) {
+		w[ch][0] = 0;
+		w[ch][1] = 0;
+	}
+	s_sprReady = 1;
+	return 1;
+}
+
 void hwStars(UWORD n, const WORD *xs, const WORD *ys, const UBYTE *pens, UBYTE behind) {
 	if(!s_frameActive) {
 		return;
@@ -1263,7 +1394,23 @@ UBYTE hwCreate(void) {
 	viewProcessManagers(s_view);
 	copProcessBlocks();
 	viewLoad(s_view);
+	/* sprite star lists (chip) and a blank list for unused channels */
+	s_sprBlank = memAllocChipClear(8);
+	for(UBYTE b = 0; b < 2 && s_sprBlank; ++b) {
+		for(UBYTE c = 0; c < SPR_CH; ++c) {
+			s_sprBuf[b][c] = memAllocChipClear(SPR_WORDS * 2);
+			if(!s_sprBuf[b][c]) {
+				s_sprBlank = 0; /* (leaked on failure; sprites then simply stay off) */
+			}
+		}
+	}
 	systemSetInt(INTB_VERTB, vblankHandler, 0);
+	if(s_sprBlank) {
+		g_pCustom->dmacon = DMAF_SETCLR | DMAF_SPRITE;
+	}
+	/* playfield in front of all sprites (viewLoad sets 0x24: sprites in front): the sprite
+	 * stars show only through colour 0, i.e. behind the tiles like the original's */
+	g_pCustom->bplcon2 = 0;
 	s_ready = 1;
 	return 0;
 }
@@ -1292,6 +1439,16 @@ void hwDestroy(void) {
 	if(s_ready) {
 		systemSetInt(INTB_VERTB, 0, 0);
 		s_flipPending = 0;
+		g_pCustom->dmacon = DMAF_SPRITE;
+		if(s_sprBlank) {
+			for(UBYTE b = 0; b < 2; ++b) {
+				for(UBYTE c = 0; c < SPR_CH; ++c) {
+					memFree(s_sprBuf[b][c], SPR_WORDS * 2);
+				}
+			}
+			memFree(s_sprBlank, 8);
+			s_sprBlank = 0;
+		}
 	}
 	if(s_view) {
 		blitWait();

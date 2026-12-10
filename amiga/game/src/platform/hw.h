@@ -61,6 +61,8 @@ void hwBlitIdle(void);
 /* this frame's colour 0 (backdrop behind the tiles) */
 /* flip mode: show the pages upside down (copper, no drawing cost) */
 void hwSetFlip(UBYTE on);
+/* starfield as hardware sprites (bright[i] != 0: light grey); 0 = not possible, use hwStars */
+UBYTE hwStarSprites(UWORD n, const WORD *xs, const WORD *ys, const UBYTE *bright);
 void hwBackdrop(UBYTE r, UBYTE g, UBYTE b);
 void hwFillStripes(WORD x, WORD y, WORD w, WORD h, UBYTE penEven, UBYTE penOdd);
 void hwFill(WORD x, WORD y, WORD w, WORD h, UBYTE pen, UBYTE behind);

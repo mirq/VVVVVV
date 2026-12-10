@@ -602,6 +602,19 @@ void vvv_stars(const SDL_Rect* stars, const int* speeds, int n)
     if (!isScreen(s_target)) return;
     ensureFrame(s_target);
     needRealFrame();
+    /* hardware sprites first (no drawing, no restore); blitter stars if that is not possible */
+    {
+        WORD sx[64], sy[64];
+        UBYTE br[64];
+        UWORD k = 0;
+        bool plain = true;
+        for (int i = 0; i < n && k < 64; i++)
+        {
+            if (stars[i].w != 2 || stars[i].h != 2) { plain = false; break; }
+            sx[k] = (WORD)stars[i].x; sy[k] = (WORD)stars[i].y; br[k++] = speeds[i] > 6;
+        }
+        if (plain && hwStarSprites(k, sx, sy, br)) { s_drawn++; return; }
+    }
     const UBYTE dim = hwPen(0x22, 0x22, 0x22), bright = hwPen(0x55, 0x55, 0x55);
     WORD xs[64], ys[64];
     UBYTE pens[64];

@@ -188,6 +188,13 @@ Speed round 3 (2026-12-10, measured on the emulated A500 with the overlay's own 
 - Still over budget (budget ~218k): p_conveyors 685k (~120 checkwall calls/tick from
   entity floor/roof tests), platforms 334k, enemies 291k, tower 522k.
 
+- Starfield in hardware sprites (2026-12-10): channels 0-3 carry the stars as chained 2-line
+  segments, double-buffered, pointers set by the vertical-blank handler; BPLCON2 = 0 puts the
+  playfield in front, so stars show through colour 0 only (also through pure-black tile pixels,
+  accepted). Star colours take COLOR17/18/21/22 when free (blitter stars otherwise). Empty
+  starfield room: render ~940 -> ~650 raster lines per drawn frame; restore 142 -> ~30.
+  (Measured breakdown before: stars were half the frame.)
+
 ### Phase 4 — Story and UI
 - [x] Scripts and cutscenes (intro), text boxes, outlined room names, quick/tele saves.
 - [x] Map screen: striped 'covered' fog as merged rectangles (one blit per plane each),
@@ -280,6 +287,7 @@ plays effects only. Hand-made MODs can replace streaming later.
 | 2026-12-10 | Room draw 2549 -> 1449 lines | lead | FS-UAE A500 status line `DRAW 1449 L`, picture identical |
 | 2026-12-10 | Phase 3 full-game link started; agent moved from venice (out of credits) to anthropic/claude-sonnet-5, same session | amiga-mid-dev | partial platform layer in tree (amiga/game/src/platform) |
 | 2026-12-10 | Phase 3: full game boots on the A500 (agent's platform layer finished by lead after the agent's providers failed); overlay timing; KPrintF serial logging removed from release paths | amiga-mid-dev (venice, then failed on anthropic and default provider), lead | FS-UAE screenshots `game-*.png`; timings table above |
+| 2026-12-10 | Sprite starfield | lead | FS-UAE: stars behind walls, none on the map; simple room render 940 -> 650 lines |
 | 2026-12-10 | Scaled text in one blit (Gravitron 34,700 -> 2,500 lines), full font, Gravitron + credits checked | lead | FS-UAE screenshots; validate_gfx PASS (352 glyphs) |
 | 2026-12-10 | Frame-skip resync fix, lab backdrop/boxes, teleporter + mode starts checked | lead | host replays 25/25; FS-UAE lab 17% -> ~36% game speed, title/room/lab/Gravitron/teleporter/time trials/intermission screenshots |
 | 2026-12-10 | Platform strips in one blit, row-table wall probes | lead | host replays 25/25; FS-UAE platform room OK |
