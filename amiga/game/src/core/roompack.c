@@ -7,6 +7,17 @@ static unsigned long s_ulSize;
 static int s_count;
 static short s_room[ROOMPACK_ROOM_SHORTS];
 
+/* Loads requested before roompack_init(): global constructors (towerclass inside the
+ * global mapclass) run before main() can read the pack from disk. They are replayed by
+ * roompack_init(). */
+#define ROOMPACK_PENDING_MAX 8
+static struct {
+	int id;
+	short *dst;
+	unsigned long n;
+} s_pending[ROOMPACK_PENDING_MAX];
+static int s_pendingCount;
+
 static unsigned short rd16(const unsigned char *p) {
 	return (unsigned short)((p[0] << 8) | p[1]);
 }
@@ -27,6 +38,10 @@ int roompack_init(const unsigned char *pData, unsigned long ulSize) {
 	}
 	s_pData = pData;
 	s_ulSize = ulSize;
+	for(int i = 0; i < s_pendingCount; ++i) {
+		roompack_load(s_pending[i].id, s_pending[i].dst, s_pending[i].n);
+	}
+	s_pendingCount = 0;
 	return 0;
 }
 
@@ -37,6 +52,17 @@ int roompack_count(void) {
 void roompack_load(int id, short *dst, unsigned long n) {
 	const unsigned char *pEntry, *p, *pEnd;
 	unsigned long ulOut = 0, ulOffs;
+	if(!s_pData && dst != s_room) {
+		/* Before roompack_init(): remember the request, fill it on init. */
+		if(s_pendingCount >= ROOMPACK_PENDING_MAX) {
+			roompack_fatal("roompack: too many early loads", id);
+		}
+		s_pending[s_pendingCount].id = id;
+		s_pending[s_pendingCount].dst = dst;
+		s_pending[s_pendingCount].n = n;
+		++s_pendingCount;
+		return;
+	}
 	if(!s_pData || id < 0 || id >= s_count) {
 		roompack_fatal("roompack: bad id", id);
 	}

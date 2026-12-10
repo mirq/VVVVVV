@@ -21,7 +21,8 @@ int roompack_count(void);
  * return it. The buffer is overwritten by the next roompack_get call. */
 const short *roompack_get(int id);
 
-/* Decode entry `id` into dst; `n` must equal the entry's length. */
+/* Decode entry `id` into dst; `n` must equal the entry's length. Calls made before
+ * roompack_init() (from global constructors) are queued and performed by roompack_init(). */
 void roompack_load(int id, short *dst, unsigned long n);
 
 /* Called on any pack error (bad id, wrong length, corrupt stream).
