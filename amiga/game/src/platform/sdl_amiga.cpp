@@ -693,6 +693,7 @@ static void flipTextRows(UBYTE* buf, UWORD bytes)
     }
 }
 
+static UBYTE s_forcePen; /* text colour slot while baking the room name (COLOR31) */
 static bool textGlyphs(const UWORD* glyphs, int n, int x, int y, Uint8 r, Uint8 g, Uint8 b, int outline, int scale = 1);
 /* scale 1-4 (PR_2X.. PR_4X); false: the caller draws glyph by glyph */
 bool vvv_text_glyphs(const UWORD* glyphs, int n, int x, int y, Uint8 r, Uint8 g, Uint8 b, int outline, int scale)
@@ -821,7 +822,7 @@ static bool textGlyphs(const UWORD* glyphs, int n, int x, int y, Uint8 r, Uint8 
         if (!hwMaskBlit(outlineMask, rowBytes, (UWORD)w, rows, (WORD)dx, (WORD)dy, black, s_behind))
             hwMask(outlineMask, rowBytes, 0, 0, (UWORD)w, rows, (WORD)dx, (WORD)dy, 1, black, s_behind);
     }
-    const UBYTE pen = hwPen(r, g, b);
+    const UBYTE pen = s_forcePen ? s_forcePen : hwPen(r, g, b);
     if (!hwMaskBlit(textMask, rowBytes, (UWORD)w, rows, (WORD)dx, (WORD)dy, pen, s_behind))
         hwMask(textMask, rowBytes, 0, 0, (UWORD)w, rows, (WORD)dx, (WORD)dy, 1, pen, s_behind);
     return true;
@@ -1044,6 +1045,38 @@ bool vvv_lab_box(int x, int y, int w, int h, int r, int g, int b)
  * drawn as one blit of a strip built in chip RAM instead of n tile calls. Returns false when it
  * cannot (the caller then draws the tiles one by one). */
 static UBYTE* s_runBuf; /* chip, 8 rows x up to 10 bytes, +2 for the shifted blit's extra word */
+/* ---- room name baked into the clean page (Graphics::render_roomname) ----
+ * The bar and the outlined name are drawn into the clean page once per room; afterwards only
+ * the name's colour register is updated (it glows). 0: draw normally, 1: nothing to draw,
+ * 2: draw now (into the clean page), then call vvv_roomname_end(). */
+static char s_bakedName[48];
+static int s_bakedY = -1;
+static UBYTE s_bakedGen, s_bakedFlip;
+int vvv_roomname_begin(const char* name, int y, int r, int g, int b, int translucent)
+{
+    if (!isScreen(s_target) || translucent || s_behind || hwTowerActive() || strlen(name) >= sizeof(s_bakedName))
+        return 0;
+    ensureFrame(s_target);
+    if (s_frameBase != HW_BASE_PRISTINE) return 0;
+    const bool same = s_bakedY == y && s_bakedGen == hwPristineGen() && s_bakedFlip == (UBYTE)s_flip &&
+        !strcmp(s_bakedName, name);
+    const UBYTE pen = hwNameColour(1, (Uint8)r, (Uint8)g, (Uint8)b);
+    if (!pen) return 0;
+    if (same) return 1;
+    s_forcePen = pen;
+    hwDrawToPristine(1);
+    strcpy(s_bakedName, name);
+    s_bakedY = y;
+    s_bakedFlip = (UBYTE)s_flip;
+    return 2;
+}
+void vvv_roomname_end(void)
+{
+    s_forcePen = 0;
+    hwDrawToPristine(0);
+    s_bakedGen = hwPristineGen();
+}
+
 void vvv_set_flipmode(int on) { s_flip = on != 0; }
 
 bool vvv_tile_run(SDL_Texture* S, int t, int x, int y, int n)

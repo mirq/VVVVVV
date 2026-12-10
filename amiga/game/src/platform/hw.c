@@ -87,6 +87,9 @@ static UWORD s_dynPal[16];
 static UBYTE s_nDyn;
 /* dynamic slots holding the sprite stars' colours this frame (bits 1,2,5,6 = COLOR17/18/21/22) */
 static UWORD s_starSlots;
+/* COLOR31 holds the baked room name's (glowing) colour while the clean page carries it */
+static UBYTE s_nameOn;
+#define RESERVED_SLOTS ((UWORD)(s_starSlots | (s_nameOn ? 0x8000u : 0u)))
 static UBYTE s_dim;
 static UBYTE s_minterm[2][2]; /* [penbit][behind] -> blitter minterm */
 static UBYTE s_ready;
@@ -482,7 +485,7 @@ void hwFramePresent(void) {
 	for(UBYTE i = 0; i < 16; ++i) {
 		UWORD room = dimWord(s_warpType && i >= 12 ? warpColour(i - 12) :
 			(i == 0 && s_backdrop >= 0) ? (UWORD)s_backdrop : s_roomPal[i]);
-		UWORD dyn = dimWord((i < s_nDyn || (s_starSlots >> i) & 1) ? s_dynPal[i] : 0);
+		UWORD dyn = dimWord((i < s_nDyn || (RESERVED_SLOTS >> i) & 1) ? s_dynPal[i] : 0);
 		s_vport->pPalette[i] = room;
 		s_vport->pPalette[16 + i] = dyn;
 		s_palNext[i] = room;
@@ -540,11 +543,11 @@ UBYTE hwPen(UBYTE r, UBYTE g, UBYTE b) {
 		}
 	}
 	for(UBYTE i = 0; i < 16; ++i) {
-		if((i < s_nDyn || (s_starSlots >> i) & 1) && s_dynPal[i] == rgb) {
+		if((i < s_nDyn || (RESERVED_SLOTS >> i) & 1) && s_dynPal[i] == rgb) {
 			return 16 + i;
 		}
 	}
-	while(s_nDyn < 16 && ((s_starSlots >> s_nDyn) & 1)) {
+	while(s_nDyn < 16 && ((RESERVED_SLOTS >> s_nDyn) & 1)) {
 		++s_nDyn; /* sprite star colours */
 	}
 	if(s_nDyn < 16) {
@@ -1074,6 +1077,46 @@ static void nextGeneration(void) {
 	if(!++s_gen) s_gen = 1;
 }
 
+/* ---- drawing into the clean page (baked room name) ---- */
+static Page s_pristinePage, *s_savedPage;
+UBYTE hwPristineGen(void) { return s_gen; }
+UBYTE hwTowerActive(void) { return s_towerValid; }
+/* on: the drawing primitives write into the clean page (no dirty tracking); off: back to the
+ * screen page, and both screen pages are refreshed from the clean page at their next frame */
+void hwDrawToPristine(UBYTE on) {
+	if(on) {
+		if(s_savedPage || !s_frameActive) {
+			return;
+		}
+		blitWait();
+		s_savedPage = s_page;
+		s_pristinePage.bm = s_pristine;
+		s_pristinePage.full = 1; /* addDirty() ignores full pages */
+		s_pristinePage.nDirty = 0;
+		s_pristinePage.nStars = 0;
+		s_page = &s_pristinePage;
+	}
+	else if(s_savedPage) {
+		blitWait();
+		s_page = s_savedPage;
+		s_savedPage = 0;
+		nextGeneration();
+	}
+}
+/* the baked name's colour (COLOR31), set every frame (it glows); off when the room has none */
+UBYTE hwNameColour(UBYTE on, UBYTE r, UBYTE g, UBYTE b) {
+	if(!on) {
+		s_nameOn = 0;
+		return 0;
+	}
+	if(!s_nameOn && s_nDyn > 15) {
+		return 0; /* slot already taken this frame */
+	}
+	s_nameOn = 1;
+	s_dynPal[15] = (UWORD)((s_ocsLevel[r] << 8) | (s_ocsLevel[g] << 4) | s_ocsLevel[b]);
+	return 31;
+}
+
 UBYTE hwWarpConfig(UBYTE type, UBYTE colour, UBYTE phase) {
 	/* Never steal a tile colour in a palette-heavy room. Current warp/final rooms fit. */
 	if(type < 3 || type > 5 || !s_record || be16(s_record + 10) > 11) type = 0;
@@ -1244,6 +1287,7 @@ void hwTowerSpikes(WORD top, WORD bottom) {
 
 void hwRebuildPristine(const UWORD *cells) {
 	s_towerValid = 0;
+	s_nameOn = 0;
 	/* display DMA off: with five lores planes the bitmap fetch steals most of the bus */
 	g_pCustom->dmacon = DMAF_RASTER;
 	blitWait();

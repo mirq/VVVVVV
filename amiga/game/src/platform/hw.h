@@ -63,6 +63,11 @@ void hwBlitIdle(void);
 void hwSetFlip(UBYTE on);
 /* starfield as hardware sprites (bright[i] != 0: light grey); 0 = not possible, use hwStars */
 UBYTE hwStarSprites(UWORD n, const WORD *xs, const WORD *ys, const UBYTE *bright);
+/* baked room name: draw into the clean page, its generation, tower state, and its colour slot */
+void hwDrawToPristine(UBYTE on);
+UBYTE hwPristineGen(void);
+UBYTE hwTowerActive(void);
+UBYTE hwNameColour(UBYTE on, UBYTE r, UBYTE g, UBYTE b);
 void hwBackdrop(UBYTE r, UBYTE g, UBYTE b);
 void hwFillStripes(WORD x, WORD y, WORD w, WORD h, UBYTE penEven, UBYTE penOdd);
 void hwFill(WORD x, WORD y, WORD w, WORD h, UBYTE pen, UBYTE behind);

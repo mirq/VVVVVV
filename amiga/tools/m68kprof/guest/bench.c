@@ -167,6 +167,11 @@ void hwFill(WORD x, WORD y, WORD w, WORD h, UBYTE pen, UBYTE behind) {
 }
 void hwPixel(WORD x, WORD y, UBYTE pen, UBYTE behind) { (void)x; (void)y; (void)pen; (void)behind; }
 void hwBlitIdle(void) {}
+void hwDrawToPristine(UBYTE on) { (void)on; }
+static UBYTE s_benchGen = 1;
+UBYTE hwPristineGen(void) { return s_benchGen; }
+UBYTE hwTowerActive(void) { return 0; }
+UBYTE hwNameColour(UBYTE on, UBYTE r, UBYTE g, UBYTE b) { (void)r; (void)g; (void)b; return on ? 31 : 0; }
 void hwSetFlip(UBYTE on) { (void)on; }
 UBYTE hwStarSprites(UWORD n, const WORD *xs, const WORD *ys, const UBYTE *bright) { (void)n; (void)xs; (void)ys; (void)bright; return 1; }
 void hwBackdrop(UBYTE r, UBYTE g, UBYTE b) { (void)r; (void)g; (void)b; }

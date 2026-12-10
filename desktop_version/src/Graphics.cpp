@@ -1267,6 +1267,8 @@ extern "C" void vvv_tower_spikes(int top, int bottom);
 extern "C" bool vvv_textbox_border(int x, int y, int w, int h, int r, int g, int b);
 extern "C" bool vvv_tile_run(SDL_Texture* texture, int t, int x, int y, int n);
 extern "C" bool vvv_lab_box(int x, int y, int w, int h, int r, int g, int b);
+extern "C" int vvv_roomname_begin(const char* name, int y, int r, int g, int b, int translucent);
+extern "C" void vvv_roomname_end(void);
 extern "C" bool vvv_grid_tile_col(SDL_Texture* texture, int t, int x, int y, int w, int h, int r, int g, int b, int a, int scalex, int scaley);
 #endif
 
@@ -4016,10 +4018,24 @@ void Graphics::render_roomname(uint32_t font_flag, const char* roomname, int r, 
     }
     footerrect.y = 240 - footerrect.h;
 
+#ifdef VVV_AMIGA
+    /* baked into the clean room page once per room (amiga/game/src/platform/sdl_amiga.cpp) */
+    const int baked = vvv_roomname_begin(roomname, footerrect.y, r, g, b, translucentroomname);
+    if (baked == 1)
+    {
+        return;
+    }
+#endif
     set_blendmode(SDL_BLENDMODE_BLEND);
     fill_rect(&footerrect, getRGBA(0, 0, 0, translucentroomname ? 127 : 255));
     font::print(font_flag | PR_CEN | PR_BOR | PR_CJK_LOW, -1, footerrect.y+1, roomname, r, g, b);
     set_blendmode(SDL_BLENDMODE_NONE);
+#ifdef VVV_AMIGA
+    if (baked == 2)
+    {
+        vvv_roomname_end();
+    }
+#endif
 }
 
 void Graphics::print_roomtext(int x, const int y, const char* text, const bool rtl)
