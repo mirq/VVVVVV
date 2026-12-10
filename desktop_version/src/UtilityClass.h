@@ -113,7 +113,16 @@ public:
     std::string disp_room_coords(int x, int y, int offset);
 
 
+#ifdef VVV_PORT
+    /* by reference and inline: the by-value version copied two rects (memcpy calls) per test,
+     * hundreds of times per tick in the collision loops on the 68000 */
+    static inline __attribute__((always_inline)) bool intersects(const SDL_Rect& A, const SDL_Rect& B)
+    {
+        return SDL_HasRectIntersection(&A, &B);
+    }
+#else
     static bool intersects( SDL_Rect A, SDL_Rect B );
+#endif
 
     void updateglow(void);
 

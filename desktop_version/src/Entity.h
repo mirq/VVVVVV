@@ -168,6 +168,15 @@ public:
 
 
     std::vector<blockclass> blocks;
+#ifdef VVV_PORT
+    /* Port speed-up for the collision loops (68000): indices of the blocks checkblocks() and
+     * checkdamage() look at. Blocks are only appended (createblock) or cleared
+     * (removeallblocks) and their type never changes, so the lists are rebuilt when
+     * block_generation moves; rectangles are still read from blocks[] live. */
+    unsigned int block_generation = 1, block_lists_generation = 0;
+    std::vector<short> collision_blocks, damage_blocks;
+    void update_block_lists(void);
+#endif
     bool flags[100];
     bool collect[100];
     bool customcollect[100];

@@ -125,6 +125,32 @@ because the same code also runs on little-endian Linux.
       25 Hz budget on a stock 68000.
 - [ ] Gameplay checks (walking, flipping, death/respawn, room changes) at usable speed.
 
+Decision (owner, 2026-12-10): **stock A500, optimise hard.**
+
+#### Optimisation log (profiler cycles per tick; target ~218k; see `amiga/tools/m68kprof`)
+Tools: `amiga/tools/m68kprof` (Musashi-based exact 68000 cycle profiler running the real game
+code; calibrated against the emulated A500: x1.2-1.3), perf overlay with per-primitive timers
+(`-DVVV_PERF_OVERLAY=ON -DVVV_HW_PROF=ON`).
+
+| scene | start | now |
+|---|---|---|
+| intro cutscene (3 crew, text boxes) | 1,558k | 366k |
+| enemies room (113,106) | 553k | 385k |
+| moving platforms room (110,106) | 734k | 430k |
+| random walk (108,108) | 204k | — |
+
+Changes so far (all host replays still identical tick by tick, 25/25):
+- renderer: draw_grid_tile fast path (no query_texture/32-bit divides/float rects per glyph),
+  whole-string text drawing (one blit per plane per string, pre-dilated outline glyphs),
+  stars in one tight loop with their own restore, no per-frame 2400-byte tile-map compare,
+  row-offset and colour-level tables instead of software multiply/divide, blits sized to the
+  used width (strings were falling back to the CPU path), lazy frame start.
+- logic: collide() table lookup + inlined probes in checkwall, rect intersection by reference
+  (was two struct copies per test), filtered block lists for checkblocks/checkdamage,
+  lerp short-cut (alpha is always 1), input polling only for changed keys.
+- emulated A500 (intro, raster lines per tick): logic 1,092 -> 780-814, render work
+  ~2,800 -> ~1,160.
+
 ### Phase 4 — Story and UI
 - [ ] Scripts and cutscenes, text boxes, room names, map/teleporter screens, saves.
 
@@ -178,6 +204,7 @@ plays effects only. Hand-made MODs can replace streaming later.
 | 2026-12-10 | Room draw 2549 -> 1449 lines | lead | FS-UAE A500 status line `DRAW 1449 L`, picture identical |
 | 2026-12-10 | Phase 3 full-game link started; agent moved from venice (out of credits) to anthropic/claude-sonnet-5, same session | amiga-mid-dev | partial platform layer in tree (amiga/game/src/platform) |
 | 2026-12-10 | Phase 3: full game boots on the A500 (agent's platform layer finished by lead after the agent's providers failed); overlay timing; KPrintF serial logging removed from release paths | amiga-mid-dev (venice, then failed on anthropic and default provider), lead | FS-UAE screenshots `game-*.png`; timings table above |
+| 2026-12-10 | Optimisation round 1 + m68kprof profiler | lead | profiler table above; host replays 25/25 identical; FS-UAE overlay numbers |
 | 2026-12-10 | Release script + install README | lead | `dist.sh` produced VVVVVV.lha (207 KB, 52 files) |
 | 2026-12-10 | Paula audio driver (compile-only) | lead | Bartman -Wall -Wextra clean; .text 0x8ae bytes |
 | 2026-12-10 | `make_sfx.py` sound effect converter | lead | manifest: 28 files, 162,454 bytes; `00.sfx` header = v2, 517 words, 11025 Hz, raw, first word 0 |

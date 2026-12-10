@@ -651,8 +651,81 @@ bool mapclass::towerspikecollide(int x, int y)
     return false;
 }
 
+#ifdef VVV_PORT
+/* Port speed-up (68000): whether a tile blocks depends only on (tileset, invincible, tile),
+ * so the rules of the non-tower branches below are evaluated once into a table. The
+ * collide() logic (edge handling, bounds, tower mode) is unchanged. */
+static bool collide_rule(const int tileset, const int tile, const bool invincible)
+{
+    if (tileset == 2)
+    {
+        if (tile >= 12 && tile <= 27) return true;
+        if (invincible)
+        {
+            if (tile >= 6 && tile <= 11) return true;
+        }
+        return false;
+    }
+    if (tile == 1) return true;
+    if (tileset==0 && tile == 59) return true;
+    if (tile>= 80 && tile < 680) return true;
+    if (tile == 740 && tileset==1) return true;
+    if (invincible)
+    {
+        if (tile>= 6 && tile <= 9) return true;
+        if (tile>= 49 && tile <= 50) return true;
+        if (tileset == 1)
+        {
+            if (tile>= 49 && tile < 80) return true;
+        }
+    }
+    return false;
+}
+
+#define COLLIDE_TABLE_TILES 1200
+/* bit (tileset * 2 + invincible) set = solid, for tilesets 0..2 */
+unsigned char mapclass::collide_bits[COLLIDE_TABLE_TILES];
+#define collide_table mapclass::collide_bits
+
+static void collide_table_init(void)
+{
+    for (int tile = 0; tile < COLLIDE_TABLE_TILES; tile++)
+    {
+        unsigned char bits = 0;
+        for (int ts = 0; ts < 3; ts++)
+        {
+            if (collide_rule(ts, tile, false)) bits |= (unsigned char) (1 << (ts * 2));
+            if (collide_rule(ts, tile, true)) bits |= (unsigned char) (1 << (ts * 2 + 1));
+        }
+        collide_table[tile] = bits;
+    }
+}
+/* built once at startup, so collide() stays a small leaf function */
+static struct CollideTableInit { CollideTableInit() { collide_table_init(); } } collide_table_init_instance;
+#endif
+
 bool mapclass::collide(int x, int y, const bool invincible)
 {
+#ifdef VVV_PORT
+    const int ts = tileset;
+    if (!towermode && (unsigned int) ts <= 2)
+    {
+        /* same edge handling as the recursive calls below: clamp y, then x */
+        const int maxy = 29 + extrarow;
+        if (y == -1) y = 0;
+        else if (y == maxy) y = maxy - 1;
+        if ((unsigned int) y >= (unsigned int) maxy) return false;
+        if (x == -1) x = 0;
+        else if (x == 40) x = 39;
+        if ((unsigned int) x >= 40u) return false;
+        const int tile = contents[x + (y << 5) + (y << 3)];
+        if ((unsigned int) tile < (unsigned int) COLLIDE_TABLE_TILES)
+        {
+            return (collide_table[tile] >> ((ts << 1) + (invincible ? 1 : 0))) & 1;
+        }
+        return collide_rule(ts, tile, invincible);
+    }
+#endif
     if (towermode)
     {
         if (tower.at(x, y, 0) >= 12 && tower.at(x, y, 0) <= 27) return true;

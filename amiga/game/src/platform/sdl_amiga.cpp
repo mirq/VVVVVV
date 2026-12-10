@@ -31,8 +31,23 @@ struct SDL_Texture {
     char name[24];
     Kind kind;
     bool tinted; /* name ends in /w or /g: pure mask tinted by the colour mod */
+    UWORD gridW, gridCols; /* draw_grid_tile cache: tile width -> tiles per row */
 };
 struct SDL_Renderer { int dummy; };
+
+/* 16x16 -> 32 unsigned multiply: one mulu.w instead of a __mulsi3 call */
+static inline __attribute__((always_inline)) ULONG mulu16(UWORD a, UWORD b)
+{
+#ifdef __mc68000__
+    ULONG r = a;
+    __asm__("mulu.w %1,%0" : "+d"(r) : "dmi"(b));
+    return r;
+#else
+    return (ULONG)a * b;
+#endif
+}
+
+
 
 static SDL_Renderer s_renderer;
 SDL_Renderer* vvv_renderer = &s_renderer;
@@ -49,6 +64,16 @@ static char s_err[1] = "";
 /* ------------------------------------------------------------------ frame / room state */
 static UWORD s_cells[1200], s_staging[1200];
 static bool s_cellsKnown = false;
+/* Number of cells where s_staging differs from s_cells (the map the pristine was built from),
+ * kept up to date on every write so no per-frame 2400-byte compare is needed. */
+static UWORD s_cellDiff, s_cellsNonZero;
+static inline void stageCell(UWORD i, UWORD v)
+{
+    UWORD before = s_staging[i] != s_cells[i];
+    s_staging[i] = v;
+    UWORD after = v != s_cells[i];
+    s_cellDiff = (UWORD)(s_cellDiff + after - before);
+}
 static UWORD s_lastRoomUsed = 0xFFFF;
 static bool s_behind = false;
 static UBYTE s_frameBase = HW_BASE_BLACK;
@@ -56,11 +81,13 @@ static UWORD s_drawn = 0;
 extern "C" UWORD vvvLastRoomId; /* set by the roompack wrappers (amiga_main.c) */
 extern "C" void vvvPresent(void);
 
-static bool isScreen(const SDL_Texture* t) { return t && (t->kind == K_GAME || t->kind == K_GAMEPLAY || t->kind == K_MENU); }
+static inline __attribute__((always_inline)) bool isScreen(const SDL_Texture* t) { return t && (t->kind == K_GAME || t->kind == K_GAMEPLAY || t->kind == K_MENU); }
 
+static bool s_pendingClear;
 static void ensureFrame(const SDL_Texture* target)
 {
     if (hwFrameActive()) return;
+    s_pendingClear = false;
     s_frameBase = target->kind == K_GAMEPLAY ? HW_BASE_PRISTINE : HW_BASE_BLACK;
     hwFrameBegin(s_frameBase);
     s_behind = s_frameBase == HW_BASE_PRISTINE;
@@ -70,12 +97,15 @@ static void ensureFrame(const SDL_Texture* target)
 static void rebuildIfNeeded(void)
 {
     bool room = vvvLastRoomId != 0xFFFF && vvvLastRoomId != s_lastRoomUsed;
-    bool changed = !s_cellsKnown || memcmp(s_cells, s_staging, sizeof(s_cells)) != 0;
+    bool changed = !s_cellsKnown || s_cellDiff != 0;
     if (!room && !changed) return;
     DBG("vvv: rebuild room=%ld changed=%ld\n", (long)vvvLastRoomId, (long)changed);
     if (room) { hwSetRoom(vvvLastRoomId); s_lastRoomUsed = vvvLastRoomId; }
     memcpy(s_cells, s_staging, sizeof(s_cells));
     s_cellsKnown = true;
+    s_cellDiff = 0;
+    s_cellsNonZero = 0;
+    for (UWORD i = 0; i < 1200; i++) if (s_cells[i]) s_cellsNonZero++;
     hwRebuildPristine(s_cells);
 }
 
@@ -234,8 +264,16 @@ bool SDL_SetRenderDrawBlendMode(SDL_Renderer*, SDL_BlendMode m) { s_dblend = m; 
 bool SDL_RenderClear(SDL_Renderer*)
 {
     if (!s_target) return true;
-    if (s_target->kind == K_FOREGROUND) { memset(s_staging, 0, sizeof(s_staging)); return true; }
-    if (isScreen(s_target)) ensureFrame(s_target); /* the frame start already provides the base */
+    if (s_target->kind == K_FOREGROUND)
+    {
+        memset(s_staging, 0, sizeof(s_staging));
+        s_cellDiff = s_cellsNonZero; /* every non-zero built cell now differs */
+        return true;
+    }
+    /* Do not start the frame here: the first real draw decides whether it starts from the
+     * room's tile layer (gameplay) or black (menus). Starting it from a clear of the 'game'
+     * texture and then switching to the tile layer cost two full-page blits per frame. */
+    if (isScreen(s_target) && !hwFrameActive()) s_pendingClear = true;
     return true;
 }
 
@@ -323,18 +361,188 @@ static bool renderTextureImpl(SDL_Texture* S, const SDL_FRect* src, const SDL_FR
 bool SDL_RenderTextureRotated(SDL_Renderer*, SDL_Texture* S, const SDL_FRect* src, const SDL_FRect* dst,
                               vfloat, const SDL_FPoint*, SDL_FlipMode)
 {
-    ULONG t0 = hwRasterStamp();
-    bool r = renderTextureImpl(S, src, dst);
-    g_hwProf[5] += hwRasterDelta(t0);
-    return r;
+    return renderTextureImpl(S, src, dst);
 }
+static bool renderInts(SDL_Texture* S, int sx, int sy, int sw, int sh, int dx, int dy, int dw, int dh);
 static bool renderTextureImpl(SDL_Texture* S, const SDL_FRect* src, const SDL_FRect* dst)
 {
     if (!S || !s_target) return true;
-    const int sx = src ? (int)src->x : 0, sy = src ? (int)src->y : 0;
-    const int sw = src ? (int)src->w : S->w, sh = src ? (int)src->h : S->h;
-    const int dx = dst ? (int)dst->x : 0, dy = dst ? (int)dst->y : 0;
-    const int dw = dst ? (int)dst->w : 320, dh = dst ? (int)dst->h : 240;
+    return renderInts(S, src ? (int)src->x : 0, src ? (int)src->y : 0,
+        src ? (int)src->w : S->w, src ? (int)src->h : S->h,
+        dst ? (int)dst->x : 0, dst ? (int)dst->y : 0, dst ? (int)dst->w : 320, dst ? (int)dst->h : 240);
+}
+
+/* Fast path for Graphics::draw_grid_tile (Graphics.cpp, VVV_AMIGA): the original goes through
+ * query_texture, two 32-bit divides, float rects and copy_texture for every glyph and sprite. */
+bool vvv_grid_tile(SDL_Texture* S, int t, int x, int y, int w, int h, int scalex, int scaley)
+{
+    if (!S || !s_target || w <= 0 || h <= 0 || t < 0) return true;
+    if (S->gridW != (UWORD)w)
+    {
+        S->gridW = (UWORD)w;
+        S->gridCols = (UWORD)((UWORD)S->w / (UWORD)w);
+        if (!S->gridCols) S->gridCols = 1;
+    }
+    const UWORD cols = S->gridCols;
+    const UWORD row = (UWORD)((UWORD)t / cols), col = (UWORD)((UWORD)t % cols);
+    const int ax = scalex < 0 ? -scalex : scalex, ay = scaley < 0 ? -scaley : scaley;
+    return renderInts(S, (int)mulu16(col, (UWORD)w), (int)mulu16(row, (UWORD)h), w, h, x, y,
+        ax == 1 ? w : (int)mulu16((UWORD)w, (UWORD)ax), ay == 1 ? h : (int)mulu16((UWORD)h, (UWORD)ay));
+}
+
+/* Starfield (Graphics::drawbackground case 1): stars are behind the tile layer. */
+void vvv_stars(const SDL_Rect* stars, const int* speeds, int n)
+{
+    if (!isScreen(s_target)) return;
+    ensureFrame(s_target);
+    const UBYTE dim = hwPen(0x22, 0x22, 0x22), bright = hwPen(0x55, 0x55, 0x55);
+    WORD xs[64], ys[64];
+    UBYTE pens[64];
+    UWORD m = 0;
+    for (int i = 0; i < n && m < 64; i++)
+    {
+        if (stars[i].w != 2 || stars[i].h != 2)
+        {
+            hwFill((WORD)stars[i].x, (WORD)stars[i].y, (WORD)stars[i].w, (WORD)stars[i].h,
+                speeds[i] <= 6 ? dim : bright, s_behind);
+            continue;
+        }
+        xs[m] = (WORD)stars[i].x;
+        ys[m] = (WORD)stars[i].y;
+        pens[m++] = speeds[i] <= 6 ? dim : bright;
+    }
+    hwStars(m, xs, ys, pens, s_behind);
+    s_drawn++;
+}
+
+/* ---------------- string-level text ----------------
+ * font::print (amiga/port/src/Font.cpp) hands over a whole 1x string: the glyph masks are
+ * packed into a 1bpp line buffer by the CPU (glyphs sit on 8-pixel steps, so 8 byte moves each)
+ * and drawn with ONE masked blit per plane for the whole string, instead of 5 blits per glyph.
+ * Outlined text (PR_BOR / PR_FULLBOR) becomes a dilated mask drawn in black first. */
+#define TEXT_MAX 40
+#define TEXT_ROWBYTES 48 /* (TEXT_MAX + 2) bytes, rounded up to whole words */
+#define TEXT_ROWS 10     /* 8 glyph rows + 1 outline row above and below */
+static UBYTE* s_textBuf;     /* chip: glyph mask */
+static UBYTE* s_textOutline; /* chip: dilated mask */
+
+/* [0] = 4-neighbour (PR_BOR), [1] = 8-neighbour (PR_FULLBOR) dilated glyphs, 256 x 30 bytes */
+static UBYTE* s_outlineGlyphs[2];
+static void buildOutlineGlyphs(int full)
+{
+    UBYTE* t = (UBYTE*)malloc(256 * 30);
+    if (!t) return;
+    const UBYTE* font = hwFont() + 12;
+    for (int g = 0; g < 256; g++)
+    {
+        /* glyph rows as 24-bit values: bits 23..16 left byte, 15..8 glyph, 7..0 right byte */
+        ULONG rows[TEXT_ROWS];
+        for (int r = 0; r < TEXT_ROWS; r++)
+            rows[r] = (r >= 1 && r <= 8) ? ((ULONG)font[g * 8 + r - 1] << 8) : 0;
+        for (int r = 0; r < TEXT_ROWS; r++)
+        {
+            ULONG v = (rows[r] << 1) | (rows[r] >> 1);
+            if (r > 0) v |= rows[r - 1];
+            if (r + 1 < TEXT_ROWS) v |= rows[r + 1];
+            if (full)
+            {
+                if (r > 0) v |= (rows[r - 1] << 1) | (rows[r - 1] >> 1);
+                if (r + 1 < TEXT_ROWS) v |= (rows[r + 1] << 1) | (rows[r + 1] >> 1);
+            }
+            t[g * 30 + r * 3 + 0] = (UBYTE)(v >> 16);
+            t[g * 30 + r * 3 + 1] = (UBYTE)(v >> 8);
+            t[g * 30 + r * 3 + 2] = (UBYTE)v;
+        }
+    }
+    s_outlineGlyphs[full] = t;
+}
+
+static void clearTextRows(UBYTE* buf, UWORD bytes)
+{
+    for (UWORD r = 0; r < TEXT_ROWS; r++) memset(buf + r * TEXT_ROWBYTES, 0, bytes);
+}
+
+static bool textGlyphs(const UWORD* glyphs, int n, int x, int y, Uint8 r, Uint8 g, Uint8 b, int outline);
+bool vvv_text_glyphs(const UWORD* glyphs, int n, int x, int y, Uint8 r, Uint8 g, Uint8 b, int outline)
+{
+    if (!isScreen(s_target) || n <= 0) return n <= 0;
+    ensureFrame(s_target);
+    return textGlyphs(glyphs, n, x, y, r, g, b, outline);
+}
+/* the perf overlay draws on the finished frame, after the game's last render target change */
+bool vvv_overlay_text(const UWORD* glyphs, int n, int x, int y, Uint8 r, Uint8 g, Uint8 b)
+{
+    if (!hwFrameActive() || n <= 0) return false;
+    return textGlyphs(glyphs, n, x, y, r, g, b, 0);
+}
+static bool textGlyphs(const UWORD* glyphs, int n, int x, int y, Uint8 r, Uint8 g, Uint8 b, int outline)
+{
+    if (!s_textBuf)
+    {
+        s_textBuf = (UBYTE*)hwAllocChip(TEXT_ROWBYTES * TEXT_ROWS * 2 + 4); /* +4: shifted blits read one word past a row */
+        if (!s_textBuf) return false;
+        s_textOutline = s_textBuf + TEXT_ROWBYTES * TEXT_ROWS;
+    }
+    if (n > TEXT_MAX) n = TEXT_MAX;
+    const UWORD used = (UWORD)((n + 2 + 1) & ~1); /* bytes per row touched, even */
+    clearTextRows(s_textBuf, used);
+    const UBYTE* font = hwFont() + 12;
+    for (int i = 0; i < n; i++)
+    {
+        const UBYTE* src = font + ((glyphs[i] < 256 ? glyphs[i] : '?') << 3);
+        UBYTE* dst = s_textBuf + TEXT_ROWBYTES + 1 + i; /* row 1, byte column i + 1 */
+        dst[0] = src[0]; dst[TEXT_ROWBYTES] = src[1]; dst[2 * TEXT_ROWBYTES] = src[2];
+        dst[3 * TEXT_ROWBYTES] = src[3]; dst[4 * TEXT_ROWBYTES] = src[4];
+        dst[5 * TEXT_ROWBYTES] = src[5]; dst[6 * TEXT_ROWBYTES] = src[6];
+        dst[7 * TEXT_ROWBYTES] = src[7];
+    }
+    s_drawn++;
+    const int dx = x - 8, dy = y - 1, w = (n + 2) * 8;
+    if (outline)
+    {
+        /* OR each glyph's pre-dilated mask (10 rows x 3 bytes: the pixel left of the glyph,
+         * the glyph byte, the pixel right of it) into the outline buffer */
+        if (!s_outlineGlyphs[outline - 1]) buildOutlineGlyphs(outline - 1);
+        const UBYTE* og = s_outlineGlyphs[outline - 1];
+        if (!og) return false;
+        clearTextRows(s_textOutline, used);
+        for (int i = 0; i < n; i++)
+        {
+            const UBYTE* src = og + (glyphs[i] < 256 ? glyphs[i] : '?') * 30;
+            UBYTE* dst = s_textOutline + i; /* byte i = left neighbour of glyph byte i + 1 */
+            for (UWORD row = 0; row < TEXT_ROWS; row++, src += 3, dst += TEXT_ROWBYTES)
+            {
+                dst[0] |= src[0];
+                dst[1] |= src[1];
+                dst[2] |= src[2];
+            }
+        }
+        const UBYTE black = hwPen(0, 0, 0);
+        if (!hwMaskBlit(s_textOutline, TEXT_ROWBYTES, (UWORD)w, TEXT_ROWS, (WORD)dx, (WORD)dy, black, s_behind))
+            hwMask(s_textOutline, TEXT_ROWBYTES, 0, 0, (UWORD)w, TEXT_ROWS, (WORD)dx, (WORD)dy, 1, black, s_behind);
+    }
+    const UBYTE pen = hwPen(r, g, b);
+    if (!hwMaskBlit(s_textBuf, TEXT_ROWBYTES, (UWORD)w, TEXT_ROWS, (WORD)dx, (WORD)dy, pen, s_behind))
+        hwMask(s_textBuf, TEXT_ROWBYTES, 0, 0, (UWORD)w, TEXT_ROWS, (WORD)dx, (WORD)dy, 1, pen, s_behind);
+    return true;
+}
+
+/* Same with a temporary colour and alpha mod (the original sets them, draws, then restores
+ * white/opaque through four wrapper calls). */
+bool vvv_grid_tile_col(SDL_Texture* S, int t, int x, int y, int w, int h,
+    int r, int g, int b, int a, int scalex, int scaley)
+{
+    if (!S) return true;
+    S->cr = (Uint8)r; S->cg = (Uint8)g; S->cb = (Uint8)b; S->ca = (Uint8)a;
+    bool result = vvv_grid_tile(S, t, x, y, w, h, scalex, scaley);
+    S->cr = S->cg = S->cb = S->ca = 255;
+    return result;
+}
+
+static bool renderInts(SDL_Texture* S, const int sx, const int sy, const int sw, const int sh,
+    const int dx, const int dy, const int dw, const int dh)
+{
+    if (!S || !s_target) return true;
 
     /* the tile layer: record cells */
     if (s_target->kind == K_FOREGROUND)
@@ -343,7 +551,8 @@ static bool renderTextureImpl(SDL_Texture* S, const SDL_FRect* src, const SDL_FR
         {
             int cols = S->w / 8;
             int cx = dx >> 3, cy = dy >> 3;
-            if (cx >= 0 && cx < 40 && cy >= 0 && cy < 30) s_staging[cy * 40 + cx] = (UWORD)((sy >> 3) * cols + (sx >> 3));
+            if (cx >= 0 && cx < 40 && cy >= 0 && cy < 30)
+                stageCell((UWORD)((cy << 5) + (cy << 3) + cx), (UWORD)((UWORD)(sy >> 3) * (UWORD)cols + (sx >> 3)));
         }
         return true;
     }
@@ -364,7 +573,8 @@ static bool renderTextureImpl(SDL_Texture* S, const SDL_FRect* src, const SDL_FR
     if (S->kind == K_OTHER || S->kind == K_ENTCOL || isScreen(S)) return true; /* buffers, backgrounds, shake... */
 
     if (sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return true;
-    UBYTE scale = (UBYTE)(dw / sw);
+    /* nearly always 1: avoid the software divide */
+    UBYTE scale = dw == sw ? 1 : (UBYTE)(dw / sw);
     if (scale < 1) scale = 1;
     UBYTE pen;
     s_drawn++;
@@ -376,7 +586,7 @@ static bool renderTextureImpl(SDL_Texture* S, const SDL_FRect* src, const SDL_FR
     case K_TILES0: case K_TILES1:
     {
         const unsigned char* tm = hwTileMask(S->kind == K_TILES0 ? 0 : 1);
-        int tile = (sy >> 3) * (S->w / 8) + (sx >> 3);
+        int tile = (int)mulu16((UWORD)(sy >> 3), (UWORD)(S->w >> 3)) + (sx >> 3);
         UWORD count = be16(tm + 6);
         if (tile >= count) return true;
         if (S->tinted) pen = hwPen(S->cr, S->cg, S->cb);
@@ -393,7 +603,7 @@ static bool renderTextureImpl(SDL_Texture* S, const SDL_FRect* src, const SDL_FR
     case K_SPRITES: case K_FLIPSPRITES:
     {
         const unsigned char* sp = hwSprites(S->kind == K_FLIPSPRITES);
-        int frame = (sy >> 5) * (S->w / 32) + (sx >> 5);
+        int frame = (int)mulu16((UWORD)(sy >> 5), (UWORD)(S->w >> 5)) + (sx >> 5);
         if (frame >= 192) return true;
         colourOf(S, &pen);
         if (!(scale == 1 && sw == 32 && sh == 32 && !(sx & 31) && !(sy & 31) &&
@@ -460,6 +670,14 @@ SDL_Surface* SDL_RenderReadPixels(SDL_Renderer*, const SDL_Rect* rect)
 /* ---------------- present / input / audio hooks ---------------- */
 void vvv_present(void)
 {
+    /* a frame that only cleared the screen still has to show black */
+    if (s_pendingClear && !hwFrameActive())
+    {
+        s_frameBase = HW_BASE_BLACK;
+        hwFrameBegin(HW_BASE_BLACK);
+        s_drawn = 0;
+        s_pendingClear = false;
+    }
     { static unsigned n; if (n < 3 || (n % 20) == 0) DBG("vvv: present#%ld drawn=%ld base=%ld behind=%ld\n", (long)n, (long)s_drawn, (long)s_frameBase, (long)s_behind); n++; }
     vvvPresent();
 }

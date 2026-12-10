@@ -779,6 +779,9 @@ void entityclass::generateswnwave( int t )
 
 void entityclass::createblock( int t, int xp, int yp, int w, int h, int trig /*= 0*/, const std::string& script /*= ""*/, ActivityContext context /*= ActivityContext_NORMAL*/)
 {
+#ifdef VVV_PORT
+    block_generation++;
+#endif
     k = blocks.size();
 
     blockclass newblock;
@@ -1172,7 +1175,25 @@ bool entityclass::disableentity(int t)
 void entityclass::removeallblocks(void)
 {
     blocks.clear();
+#ifdef VVV_PORT
+    block_generation++;
+#endif
 }
+
+#ifdef VVV_PORT
+void entityclass::update_block_lists(void)
+{
+    collision_blocks.clear();
+    damage_blocks.clear();
+    for (size_t i = 0; i < blocks.size(); i++)
+    {
+        const int type = blocks[i].type;
+        if (type == BLOCK || type == SAFE || type == DIRECTIONAL) collision_blocks.push_back((short) i);
+        else if (type == DAMAGE) damage_blocks.push_back((short) i);
+    }
+    block_lists_generation = block_generation;
+}
+#endif
 
 void entityclass::disableblock( int t )
 {
@@ -4116,8 +4137,15 @@ bool entityclass::checkdamage(bool scm /*= false*/)
             temprect.w = entities[i].w;
             temprect.h = entities[i].h;
 
+#ifdef VVV_PORT
+            if (block_lists_generation != block_generation) update_block_lists();
+            for (size_t n = 0; n < damage_blocks.size(); n++)
+            {
+                const size_t j = damage_blocks[n];
+#else
             for (size_t j=0; j<blocks.size(); j++)
             {
+#endif
                 if (blocks[j].type == DAMAGE && help.intersects(blocks[j].rect, temprect))
                 {
                     return true;
@@ -4198,8 +4226,16 @@ bool entityclass::checkplatform(const SDL_Rect& temprect, int* px, int* py)
 
 bool entityclass::checkblocks(const SDL_Rect& temprect, const vfloat dx, const vfloat dy, const int dr, const bool skipdirblocks)
 {
+#ifdef VVV_PORT
+    if (block_lists_generation != block_generation) update_block_lists();
+    /* same tests as below, over the blocks that can match (BLOCK, SAFE, DIRECTIONAL), in order */
+    for (size_t n = 0; n < collision_blocks.size(); n++)
+    {
+        const size_t i = collision_blocks[n];
+#else
     for (size_t i = 0; i < blocks.size(); i++)
     {
+#endif
         if(!skipdirblocks && blocks[i].type == DIRECTIONAL)
         {
             if (dy > 0 && blocks[i].trigger == 0) if (help.intersects(blocks[i].rect, temprect)) return true;
@@ -4219,6 +4255,22 @@ bool entityclass::checkblocks(const SDL_Rect& temprect, const vfloat dx, const v
     return false;
 }
 
+#ifdef VVV_PORT
+static inline __attribute__((always_inline)) bool probe_solid(const int* contents, const int maxy,
+    const int shift, int x, int y, const bool invincible)
+{
+    if (y == -1) y = 0;
+    else if (y == maxy) y = maxy - 1;
+    if ((unsigned int) y >= (unsigned int) maxy) return false;
+    if (x == -1) x = 0;
+    else if (x == 40) x = 39;
+    if ((unsigned int) x >= 40u) return false;
+    const int tile = contents[x + (y << 5) + (y << 3)];
+    if ((unsigned int) tile >= 1200u) return map.collide(x, y, invincible);
+    return (mapclass::collide_bits[tile] >> shift) & 1;
+}
+#endif
+
 bool entityclass::checkwall(const bool invincible, const SDL_Rect& temprect, const vfloat dx, const vfloat dy, const int dr, const bool skipblocks, const bool skipdirblocks)
 {
     //Returns true if entity setup in temprect collides with a wall
@@ -4226,41 +4278,53 @@ bool entityclass::checkwall(const bool invincible, const SDL_Rect& temprect, con
     {
         if (checkblocks(temprect, dx, dy, dr, skipdirblocks)) return true;
     }
+#ifdef VVV_PORT
+    /* Port speed-up: the map fields collide() reads are loaded once here, and each probe is
+     * a table lookup (same result as map.collide(), see mapclass::collide_inline). */
+    const bool fast = !map.towermode && (unsigned int) map.tileset <= 2;
+    const int* const probe_contents = map.contents;
+    const int probe_maxy = 29 + map.extrarow;
+    const int probe_shift = (map.tileset << 1) + (invincible ? 1 : 0);
+#define MAP_COLLIDE(x, y, inv) (fast ? probe_solid(probe_contents, probe_maxy, probe_shift, x, y, inv) : map.collide(x, y, inv))
+#else
+#define MAP_COLLIDE(x, y, inv) map.collide(x, y, inv)
+#endif
 
     int tempx = getgridpoint(temprect.x);
     int tempy = getgridpoint(temprect.y);
     int tempw = getgridpoint(temprect.x + temprect.w - 1);
     int temph = getgridpoint(temprect.y + temprect.h - 1);
-    if (map.collide(tempx, tempy, invincible)) return true;
-    if (map.collide(tempw, tempy, invincible)) return true;
-    if (map.collide(tempx, temph, invincible)) return true;
-    if (map.collide(tempw, temph, invincible)) return true;
+    if (MAP_COLLIDE(tempx, tempy, invincible)) return true;
+    if (MAP_COLLIDE(tempw, tempy, invincible)) return true;
+    if (MAP_COLLIDE(tempx, temph, invincible)) return true;
+    if (MAP_COLLIDE(tempw, temph, invincible)) return true;
     if (temprect.h >= 12)
     {
         int tpy1 = getgridpoint(temprect.y + 6);
-        if (map.collide(tempx, tpy1, invincible)) return true;
-        if (map.collide(tempw, tpy1, invincible)) return true;
+        if (MAP_COLLIDE(tempx, tpy1, invincible)) return true;
+        if (MAP_COLLIDE(tempw, tpy1, invincible)) return true;
         if (temprect.h >= 18)
         {
             tpy1 = getgridpoint(temprect.y + 12);
-            if (map.collide(tempx, tpy1, invincible)) return true;
-            if (map.collide(tempw, tpy1, invincible)) return true;
+            if (MAP_COLLIDE(tempx, tpy1, invincible)) return true;
+            if (MAP_COLLIDE(tempw, tpy1, invincible)) return true;
             if (temprect.h >= 24)
             {
                 tpy1 = getgridpoint(temprect.y + 18);
-                if (map.collide(tempx, tpy1, invincible)) return true;
-                if (map.collide(tempw, tpy1, invincible)) return true;
+                if (MAP_COLLIDE(tempx, tpy1, invincible)) return true;
+                if (MAP_COLLIDE(tempw, tpy1, invincible)) return true;
             }
         }
     }
     if (temprect.w >= 12)
     {
         int tpx1 = getgridpoint(temprect.x + 6);
-        if (map.collide(tpx1, tempy, invincible)) return true;
-        if (map.collide(tpx1, temph, invincible)) return true;
+        if (MAP_COLLIDE(tpx1, tempy, invincible)) return true;
+        if (MAP_COLLIDE(tpx1, temph, invincible)) return true;
     }
     return false;
 }
+#undef MAP_COLLIDE
 
 bool entityclass::checkwall(const bool invincible, const SDL_Rect& temprect)
 {

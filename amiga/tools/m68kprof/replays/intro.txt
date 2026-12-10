@@ -1,0 +1,48 @@
+# m68kprof bench: title -> new game -> intro cutscene (text boxes advanced every ~60 ticks).
+# The Amiga build skips the fake loading screen, so it starts on the title.
+# The profile is reset once the intro starts.
+@ticks 1200
+20
+2 FLIP
+20
+2 FLIP
+20
+2 FLIP
+60
+@reset
+58
+2 FLIP
+58
+2 FLIP
+58
+2 FLIP
+58
+2 FLIP
+58
+2 FLIP
+58
+2 FLIP
+58
+2 FLIP
+58
+2 FLIP
+58
+2 FLIP
+58
+2 FLIP
+58
+2 FLIP
+58
+2 FLIP
+58
+2 FLIP
+58
+2 FLIP
+58
+2 FLIP
+58
+2 FLIP
+58
+2 FLIP
+58
+2 FLIP

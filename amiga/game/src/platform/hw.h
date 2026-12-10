@@ -44,6 +44,8 @@ UBYTE hwPen(UBYTE r, UBYTE g, UBYTE b);
 /* Primitives. `behind` = draw only where the tile layer is transparent. */
 void hwFill(WORD x, WORD y, WORD w, WORD h, UBYTE pen, UBYTE behind);
 void hwPixel(WORD x, WORD y, UBYTE pen, UBYTE behind);
+/* n 2x2 stars at game coordinates, restored automatically at the next frame start */
+void hwStars(UWORD n, const WORD *xs, const WORD *ys, const UBYTE *pens, UBYTE behind);
 /* Blitter mask draw. `mask` must be in CHIP RAM, word aligned, rowBytes a multiple of 2, source
  * x offset 0 and `w` <= rowBytes*8. Returns 0 (and draws nothing) if the destination is not fully
  * inside the bitmap; the caller then falls back to hwMask. */
@@ -56,6 +58,9 @@ void hwMask(const UBYTE *mask, UWORD rowBytes, UWORD srcX, UWORD srcY, UWORD w, 
 	WORD dx, WORD dy, UBYTE scale, UBYTE pen, UBYTE behind);
 /* 4bpp planar image (V6IM kind 1): rows of 4 plane words; copies colours as palette entries 0-15. */
 void hwPlanar(const UBYTE *pixels, UWORD w, UWORD h, WORD dx, WORD dy);
+
+/* Chip RAM for renderer scratch buffers (freed at hwDestroy). */
+void *hwAllocChip(ULONG size);
 
 /* Perf counters (PAL raster lines) */
 ULONG hwRasterStamp(void);

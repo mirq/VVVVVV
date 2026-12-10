@@ -458,6 +458,14 @@ public:
 #ifndef GAME_DEFINITION
     vfloat inline lerp(const vfloat v0, const vfloat v1)
     {
+#ifdef VVV_PORT
+        /* The port never interpolates (no over-30-fps mode): alpha is always 1, and
+         * v0 + 1 * (v1 - v0) == v1 exactly, so skip the fixed-point multiply. */
+        if (alpha == 1)
+        {
+            return v1;
+        }
+#endif
         if (game.physics_frozen())
         {
             return v1;

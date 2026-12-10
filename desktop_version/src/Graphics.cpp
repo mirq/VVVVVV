@@ -1257,8 +1257,19 @@ void Graphics::draw_texture_part(SDL_Texture* image, const int x, const int y, c
     copy_texture(image, &srcrect, &dstrect, 0, NULL, (SDL_FlipMode) flip);
 }
 
+#ifdef VVV_AMIGA
+/* Amiga port: direct path into the retained-mode renderer (amiga/game/src/platform/sdl_amiga.cpp) */
+extern "C" bool vvv_grid_tile(SDL_Texture* texture, int t, int x, int y, int w, int h, int scalex, int scaley);
+extern "C" void vvv_stars(const SDL_Rect* stars, const int* speeds, int n);
+extern "C" bool vvv_grid_tile_col(SDL_Texture* texture, int t, int x, int y, int w, int h, int r, int g, int b, int a, int scalex, int scaley);
+#endif
+
 void Graphics::draw_grid_tile(SDL_Texture* texture, const int t, const int x, const int y, const int width, const int height, const int scalex, const int scaley)
 {
+#ifdef VVV_AMIGA
+    vvv_grid_tile(texture, t, x, y, width, height, scalex, scaley);
+    return;
+#endif
     int tex_width;
 
     if (!query_texture(texture, NULL, NULL, &tex_width, NULL))
@@ -1284,6 +1295,10 @@ void Graphics::draw_grid_tile(
     const int r, const int g, const int b, const int a,
     const int scalex, const int scaley
 ) {
+#ifdef VVV_AMIGA
+    vvv_grid_tile_col(texture, t, x, y, width, height, r, g, b, a, scalex, scaley);
+    return;
+#endif
     set_texture_color_mod(texture, r, g, b);
     set_texture_alpha_mod(texture, a);
     draw_grid_tile(texture, t, x, y, width, height, scalex, scaley);
@@ -2375,6 +2390,11 @@ void Graphics::drawbackground( int t )
     case 1:
         // Starfield
         fill_rect(0, 0, 0);
+#ifdef VVV_AMIGA
+        /* all stars in one call (with alpha == 1 the lerp below is just the star position) */
+        vvv_stars(stars, starsspeed, numstars);
+        break;
+#endif
         for (int i = 0; i < numstars; i++)
         {
             SDL_FRect star_rect = {0};

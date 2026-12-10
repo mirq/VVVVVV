@@ -122,7 +122,7 @@ foreach(f ${LOGIC_C} ${PLATFORM_C})
 endforeach()
 list(APPEND GAME_C_SRCS src/core/roompack.c)
 set(AMIGA_SRCS
-  ${PLATFORM_DIR}/amiga_main.c ${PLATFORM_DIR}/amiga_libc.c ${PLATFORM_DIR}/amiga_fs.c ${PLATFORM_DIR}/hw.c
+  ${PLATFORM_DIR}/amiga_main.c ${PLATFORM_DIR}/amiga_libc.c ${PLATFORM_DIR}/vvv_alloc.c ${PLATFORM_DIR}/amiga_sys.c ${PLATFORM_DIR}/amiga_fs.c ${PLATFORM_DIR}/hw.c
   ${PLATFORM_DIR}/prof.c ${PLATFORM_DIR}/prof_isr.c ${PLATFORM_DIR}/amiga_new.cpp ${PLATFORM_DIR}/sdl_amiga.cpp src/audio/paula.c)
 
 add_executable(vvvvvv.elf ${GAME_CXX_SRCS} ${GAME_C_SRCS} ${AMIGA_SRCS})
@@ -135,6 +135,10 @@ set_source_files_properties(${PLATFORM_DIR}/prof_isr.c PROPERTIES COMPILE_OPTION
 option(VVV_PROFILE "Sampling profiler: 9 resets, 0 writes profile.bin (amiga/tools/prof_report.py)" OFF)
 if(VVV_PROFILE)
   target_compile_definitions(vvvvvv.elf PRIVATE VVV_PROFILE)
+endif()
+option(VVV_HW_PROF "Per-primitive raster timing in the renderer (shown on the perf overlay)" OFF)
+if(VVV_HW_PROF)
+  target_compile_definitions(vvvvvv.elf PRIVATE VVV_HW_PROF)
 endif()
 if(VVV_PERF_OVERLAY)
   target_compile_definitions(vvvvvv.elf PRIVATE VVV_OVERLAY_DEFAULT=1)
@@ -155,3 +159,23 @@ add_dependencies(vvvvvv.elf vvvvvv_assets)
 add_custom_command(TARGET vvvvvv.elf POST_BUILD
   COMMAND "${ELF2HUNK}" "$<TARGET_FILE:vvvvvv.elf>" "${CMAKE_CURRENT_BINARY_DIR}/vvvvvv.exe"
   VERBATIM)
+
+# ---------------------------------------------------------------- vvvbench.elf (profiling)
+# Bare-metal build of the same game code for amiga/tools/m68kprof (Musashi cycle profiler):
+# display stubs, files through the profiler's host port. Not an Amiga executable.
+option(VVV_BENCH "Build vvvbench.elf for the m68kprof cycle profiler" OFF)
+if(VVV_BENCH)
+  set(BENCH_DIR "${REPO_ROOT}/amiga/tools/m68kprof/guest")
+  add_executable(vvvbench.elf ${GAME_CXX_SRCS} ${GAME_C_SRCS}
+    ${PLATFORM_DIR}/amiga_libc.c ${PLATFORM_DIR}/vvv_alloc.c ${PLATFORM_DIR}/amiga_new.cpp
+    ${PLATFORM_DIR}/sdl_amiga.cpp ${BENCH_DIR}/bench.c)
+  target_include_directories(vvvbench.elf PRIVATE src/core src/audio ${PLATFORM_DIR}
+    "${PORT_DIR}/compat" "${VIEW_DIR}")
+  target_compile_definitions(vvvbench.elf PRIVATE VVV_PORT VVV_AMIGA VVV_BENCH)
+  target_compile_options(vvvbench.elf PRIVATE
+    $<$<COMPILE_LANGUAGE:CXX>:${VVV_CXX_FLAGS}>
+    $<$<COMPILE_LANGUAGE:C>:-Os>)
+  target_link_options(vvvbench.elf PRIVATE "-Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/vvvbench.map")
+  target_link_libraries(vvvbench.elf ace)
+  add_dependencies(vvvbench.elf vvvvvv_assets)
+endif()

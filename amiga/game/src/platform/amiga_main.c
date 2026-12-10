@@ -107,17 +107,18 @@ void vvv_perf_mark(int what) {
 }
 
 static ULONG s_profShow[6];
-static UWORD s_lastKey;
+static UWORD s_lastKey, s_calRegs, s_calMem;
 static UWORD s_profShowN[3];
+extern UBYTE vvv_overlay_text(const UWORD *glyphs, int n, int x, int y, UBYTE r, UBYTE g, UBYTE b);
 static void overlayLine(UWORD y, const char *line) {
-	const UBYTE *font = hwFont();
-	UBYTE pen = hwPen(255, 255, 0), bg = hwPen(0, 0, 0);
+	UWORD glyphs[40];
+	int n = 0;
+	UBYTE bg = hwPen(0, 0, 0);
 	hwFill(0, y, 8 * (WORD)strlen(line) + 2, 10, bg, 0);
-	for(UWORD i = 0; line[i]; ++i) {
-		if(!hwMaskBlit(hwFontW() + (UBYTE)line[i] * 16, 2, 8, 8, 1 + i * 8, y + 1, pen, 0)) {
-			hwMask(font + 12 + (UBYTE)line[i] * 8, 1, 0, 0, 8, 8, 1 + i * 8, y + 1, 1, pen, 0);
-		}
+	for(; line[n] && n < 40; ++n) {
+		glyphs[n] = (UBYTE)line[n];
 	}
+	vvv_overlay_text(glyphs, n, 1, y + 1, 255, 255, 0);
 }
 static void drawOverlay(void) {
 	char line[48];
@@ -129,7 +130,11 @@ static void drawOverlay(void) {
 	snprintf(line, sizeof(line), "B%lu P%lu F%lu/%u M%lu/%u C%lu", s_profShow[0], s_profShow[1],
 		s_profShow[2], s_profShowN[0], s_profShow[3], s_profShowN[1], s_profShow[5]);
 	overlayLine(210, line);
-	snprintf(line, sizeof(line), "PROF S%lu O%lu K%u", profSamples(), profOutside(), s_lastKey);
+	{
+		extern UWORD g_hwFull, g_hwRects, g_hwBaseSwitch, g_hwBegins, g_hwWaitLines;
+		snprintf(line, sizeof(line), "W%u RECT%u CAL%u/%u", g_hwWaitLines, g_hwRects, s_calRegs, s_calMem);
+		g_hwFull = g_hwRects = g_hwBaseSwitch = g_hwBegins = 0;
+	}
 	overlayLine(220, line);
 #ifdef VVV_PROFILE
 	{
@@ -181,16 +186,27 @@ static const struct { UBYTE ace; ULONG sdl; } s_keys[] = {
 static void pollInput(void) {
 	keyProcess();
 	joyProcess();
+	/* The game's key map is a std::map: only pass on keys whose state changed. */
+	static UBYTE s_prev[sizeof(s_keys) / sizeof(s_keys[0])];
+	UBYTE joyL = joyCheck(JOY1_LEFT), joyR = joyCheck(JOY1_RIGHT), joyU = joyCheck(JOY1_UP);
+	UBYTE joyD = joyCheck(JOY1_DOWN), joyF = joyCheck(JOY1_FIRE), joyF2 = joyCheck(JOY1_FIRE2);
 	for(UBYTE i = 0; i < sizeof(s_keys) / sizeof(s_keys[0]); ++i) {
-		vvv_set_key(s_keys[i].sdl, keyCheck(s_keys[i].ace));
+		/* joystick (port 2): directions = cursors, fire = flip/action (space), fire 2 = map (enter) */
+		UBYTE down = keyCheck(s_keys[i].ace);
+		switch(s_keys[i].sdl) {
+			case SDLK_LEFT_: down |= joyL; break;
+			case SDLK_RIGHT_: down |= joyR; break;
+			case SDLK_UP_: down |= joyU; break;
+			case SDLK_DOWN_: down |= joyD; break;
+			case 32: down |= joyF; break;
+			case 13: down |= joyF2; break;
+			default: break;
+		}
+		if(down != s_prev[i]) {
+			s_prev[i] = down;
+			vvv_set_key(s_keys[i].sdl, down);
+		}
 	}
-	/* joystick (port 2): directions = cursors, fire = flip/action (space), fire 2 = map (enter) */
-	if(joyCheck(JOY1_LEFT)) vvv_set_key(SDLK_LEFT_, 1);
-	if(joyCheck(JOY1_RIGHT)) vvv_set_key(SDLK_RIGHT_, 1);
-	if(joyCheck(JOY1_UP)) vvv_set_key(SDLK_UP_, 1);
-	if(joyCheck(JOY1_DOWN)) vvv_set_key(SDLK_DOWN_, 1);
-	if(joyCheck(JOY1_FIRE)) vvv_set_key(32, 1);
-	if(joyCheck(JOY1_FIRE2)) vvv_set_key(13, 1);
 }
 
 /* ---- startup ---- */
@@ -258,6 +274,25 @@ void genericCreate(void) {
 	(void)chipBefore; (void)anyBefore;
 	s_nextTick = g_sTimerManager.uwFrameCounter;
 	profStart();
+#ifdef VVV_OVERLAY_DEFAULT
+	/* calibration: 10000 x dbra (10 cycles taken) = 100000 CPU cycles = 220 PAL lines when the
+	 * CPU is not slowed by DMA; and the same amount of memory reads from the code's RAM */
+	{
+		ULONG t0 = hwRasterStamp();
+		__asm__ volatile("move.w #9999,%%d0\n1: dbra %%d0,1b" ::: "d0");
+		s_calRegs = hwRasterDelta(t0);
+		static volatile ULONG s_calBuf[64];
+		t0 = hwRasterStamp();
+		/* 2500 x (8 longword reads + dbra) ~ 2500 * (8 * 12 + 10) = 265000 cycles */
+		__asm__ volatile(
+			"lea %0,%%a0\n"
+			"move.w #2499,%%d0\n"
+			"1: move.l (%%a0),%%d1\n move.l (%%a0),%%d1\n move.l (%%a0),%%d1\n move.l (%%a0),%%d1\n"
+			"move.l (%%a0),%%d1\n move.l (%%a0),%%d1\n move.l (%%a0),%%d1\n move.l (%%a0),%%d1\n"
+			"dbra %%d0,1b" :: "m"(s_calBuf) : "d0", "d1", "a0");
+		s_calMem = hwRasterDelta(t0);
+	}
+#endif
 }
 
 void genericProcess(void) {

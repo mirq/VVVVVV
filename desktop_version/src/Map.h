@@ -108,6 +108,26 @@ public:
     bool towerspikecollide(int x, int y);
 
     bool collide(int x, int y, bool invincible);
+#ifdef VVV_PORT
+    /* Inline copy of collide()'s non-tower fast path (Map.cpp) for the collision loops in
+     * Entity.cpp: a function call per probe costs ~650 cycles on a 68000. */
+    static unsigned char collide_bits[1200];
+    inline __attribute__((always_inline)) bool collide_inline(int x, int y, const bool invincible)
+    {
+        const int ts = tileset;
+        if (towermode || (unsigned int) ts > 2) return collide(x, y, invincible);
+        const int maxy = 29 + extrarow;
+        if (y == -1) y = 0;
+        else if (y == maxy) y = maxy - 1;
+        if ((unsigned int) y >= (unsigned int) maxy) return false;
+        if (x == -1) x = 0;
+        else if (x == 40) x = 39;
+        if ((unsigned int) x >= 40u) return false;
+        const int tile = contents[x + (y << 5) + (y << 3)];
+        if ((unsigned int) tile >= 1200u) return collide(x, y, invincible);
+        return (collide_bits[tile] >> ((ts << 1) + (invincible ? 1 : 0))) & 1;
+    }
+#endif
 
     void settile(int xp, int yp, int t);
 

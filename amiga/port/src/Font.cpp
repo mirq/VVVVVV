@@ -107,9 +107,49 @@ static int glyph_idx(uint32_t cp)
     return '?';
 }
 
+#ifdef VVV_AMIGA
+/* amiga/game/src/platform/sdl_amiga.cpp: whole-string drawing (one blit per plane) */
+extern "C" bool vvv_text_glyphs(const unsigned short* glyphs, int n, int x, int y,
+    unsigned char r, unsigned char g, unsigned char b, int outline);
+#endif
+
 void print(uint32_t flags, int x, int y, const char* text, uint8_t r, uint8_t g, uint8_t b)
 {
     if (s_fonttex == NULL) return;
+#ifdef VVV_AMIGA
+    if (scale_of(flags) == 1 && !graphics.flipmode)
+    {
+        const int cen = ((flags >> 18) & 3);
+        if (cen == 1 || cen == 2)
+        {
+            const int tl = len(flags, text);
+            if (cen == 1) { if (x == -1) x = 160; x -= tl / 2; if (x < 0) x = 0; }
+            else x -= tl;
+        }
+        const int bri = (~(flags >> 8)) & 0xff;
+        if (bri < 255) { r = r * bri / 255; g = g * bri / 255; b = b * bri / 255; }
+        int outline = 0;
+        if (flags & PR_FULLBOR) outline = 2;
+        else if ((flags & PR_BOR) && !graphics.notextoutline) outline = 1;
+        unsigned short glyphs[40];
+        int n = 0;
+        const char* p = text;
+        uint32_t cp;
+        /* one line only; multi-line strings go the per-glyph way below */
+        bool simple = strchr(text, '\n') == NULL;
+        while (simple && n < 40 && (cp = UTF8_next(&p)))
+        {
+            glyphs[n++] = (unsigned short)glyph_idx(cp);
+        }
+        if (simple && *p == 0 && vvv_text_glyphs(glyphs, n, x, y, r, g, b, outline))
+        {
+            return;
+        }
+        /* fall back: alignment and brightness are already applied */
+        flags &= ~(3u << 18);
+        flags &= ~(0xFFu << 8);
+    }
+#endif
     const int scale = scale_of(flags);
     const int bri = (~(flags >> 8)) & 0xff;
     const int cen = ((flags >> 18) & 3);
@@ -134,11 +174,13 @@ void print(uint32_t flags, int x, int y, const char* text, uint8_t r, uint8_t g,
     if (bri < 255) { r = r * bri / 255; g = g * bri / 255; b = b * bri / 255; }
     const char* p = text;
     uint32_t cp;
-    int pos = 0;
+    const int step = scale << 3; /* a variable multiply is a __mulsi3 call on the 68000 */
+    const int scaley = graphics.flipmode ? -scale : scale;
+    int px = x;
     while ((cp = UTF8_next(&p)))
     {
-        graphics.draw_grid_tile(s_fonttex, glyph_idx(cp), x + pos, y, 8, 8, r, g, b, scale, scale * (graphics.flipmode ? -1 : 1));
-        pos += 8 * scale;
+        graphics.draw_grid_tile(s_fonttex, glyph_idx(cp), px, y, 8, 8, r, g, b, scale, scaley);
+        px += step;
     }
 }
 void print(uint32_t flags, int x, int y, const std::string& text, uint8_t r, uint8_t g, uint8_t b)

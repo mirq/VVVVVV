@@ -2,8 +2,8 @@
  * gcc support (which provide memcpy/memset/memmove/strlen, str*cmp/cpy/chr, memcmp, snprintf,
  * exit, qsort, __mulsi3/__divsi3/__modsi3/__udivsi3/__umodsi3 and run .init_array before main).
  *
- * malloc is exec AllocMem with an 8-byte size header (MEMF_ANY: slow RAM first, then chip).
- * It must work from global constructors, i.e. BEFORE ACE's systemCreate has set SysBase, so
+ * malloc/free are in vvv_alloc.c (size-class free lists); amiga_sys.c supplies its chunks via
+ * exec AllocMem. That must work from global constructors, i.e. BEFORE ACE's systemCreate has set SysBase, so
  * a priority-101 constructor sets SysBase first. ACE's memAlloc is deliberately not used:
  * the game's heap churn (std::string/vector) would flood its debug book-keeping. */
 #include <proto/exec.h>
@@ -14,56 +14,14 @@
 
 extern struct ExecBase *SysBase;
 
+/* vvv_alloc.c (ACE mini_std has no malloc declarations) */
+void *malloc(size_t n);
+void free(void *p);
+
 __attribute__((constructor(101))) static void vvvEarlySysBase(void) {
 	if(!SysBase) {
 		SysBase = *((struct ExecBase **)4UL);
 	}
-}
-
-ULONG g_mallocCount, g_freeCount;
-void *malloc(size_t n) {
-	++g_mallocCount;
-	ULONG total = (ULONG)n + 8;
-	ULONG *p = (ULONG *)AllocMem(total, MEMF_ANY);
-	if(!p) {
-		return 0;
-	}
-	p[0] = total;
-	return (void *)(p + 2);
-}
-
-void *calloc(size_t n, size_t sz) {
-	size_t bytes = n * sz;
-	void *p = malloc(bytes);
-	if(p) {
-		memset(p, 0, bytes);
-	}
-	return p;
-}
-
-void free(void *p) {
-	if(p) {
-		++g_freeCount;
-		ULONG *h = ((ULONG *)p) - 2;
-		FreeMem(h, h[0]);
-	}
-}
-
-void *realloc(void *p, size_t n) {
-	if(!p) {
-		return malloc(n);
-	}
-	ULONG *h = ((ULONG *)p) - 2;
-	size_t old = h[0] - 8;
-	if(n <= old) {
-		return p;
-	}
-	void *q = malloc(n);
-	if(q) {
-		memcpy(q, p, old);
-		free(p);
-	}
-	return q;
 }
 
 char *strdup(const char *s) {

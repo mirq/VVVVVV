@@ -188,7 +188,7 @@ static inline bool SDL_PointInRect(const SDL_Point *p, const SDL_Rect *r)
 {
     return p->x >= r->x && p->x < r->x + r->w && p->y >= r->y && p->y < r->y + r->h;
 }
-static inline bool SDL_HasRectIntersection(const SDL_Rect *a, const SDL_Rect *b)
+static inline __attribute__((always_inline)) bool SDL_HasRectIntersection(const SDL_Rect *a, const SDL_Rect *b)
 {
     return !(a->w <= 0 || a->h <= 0 || b->w <= 0 || b->h <= 0 ||
              a->x >= b->x + b->w || b->x >= a->x + a->w ||

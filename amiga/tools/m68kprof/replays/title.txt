@@ -1,0 +1,3 @@
+# title screen only
+@ticks 300
+300

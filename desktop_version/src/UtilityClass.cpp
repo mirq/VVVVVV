@@ -240,10 +240,12 @@ std::string UtilityClass::disp_room_coords(int x, int y, int offset)
     return std::string(coords);
 }
 
+#ifndef VVV_PORT
 bool UtilityClass::intersects( SDL_Rect A, SDL_Rect B )
 {
     return (SDL_HasRectIntersection(&A, &B) == true);
 }
+#endif
 
 void UtilityClass::updateglow(void)
 {
