@@ -185,10 +185,11 @@ plays effects only. Hand-made MODs can replace streaming later.
 ### Phase 7 — Menus, modes, release
 - [ ] Title/options/time trials/credits, memory audit, 512K-chip pass.
 - [x] Hard-disk release script `amiga/tools/dist.sh` (+ `dist-README.txt` with the licence
-      notice): assembles exe, data, sfx, music, saves/, LHA + ZIP. Tested with the room
-      browser: 672 K without music.
-- [ ] Floppy ADF: data alone is ~630 K plus a ~500 K exe, so it needs two disks or
-      Shrinkler; decide once the real exe size is known.
+      notice): assembles exe, data, sfx, music, saves/, LHA + ZIP. Real game release build:
+      VVVVVV.lha 16.9 MB (72 files, with music), unpacks to a byte-identical exe.
+- [ ] Floppy ADF: exe 639 KB + data without music 538 KB = 1.18 MB > 837 KB usable.
+      Bartman's Shrinkler crashes on this exe (all modes). Options: a working packer, or two
+      disks with data on a second volume. Not done.
 
 ## Risks
 - Fixed-point physics: rare 2-4 px transient drift at a friction tie (see Phase 2).
