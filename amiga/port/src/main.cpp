@@ -627,6 +627,11 @@ extern "C" void vvv_port_debug_finalcolour(void)
 {
     map.final_colormode = true;
     map.final_colorframe = 1;
+    /* and the final stretch's starfield (Game.cpp sets these at the trigger) */
+    map.finalstretch = true;
+    map.warpx = false;
+    map.warpy = false;
+    map.background = 6;
 }
 
 extern "C" bool vvv_port_start_mode(int mode)

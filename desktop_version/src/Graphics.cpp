@@ -1260,7 +1260,7 @@ void Graphics::draw_texture_part(SDL_Texture* image, const int x, const int y, c
 #ifdef VVV_AMIGA
 /* Amiga port: direct path into the retained-mode renderer (amiga/game/src/platform/sdl_amiga.cpp) */
 extern "C" bool vvv_grid_tile(SDL_Texture* texture, int t, int x, int y, int w, int h, int scalex, int scaley);
-extern "C" void vvv_stars(const SDL_Rect* stars, const int* speeds, int n);
+extern "C" void vvv_stars(const SDL_Rect* stars, const int* speeds, int n, int brightAbove);
 extern "C" void vvv_warp_background(int type, int colour, int phase);
 extern "C" void vvv_tower_map(const short* cells, int rows, int camera, int colour, int key);
 extern "C" void vvv_tower_spikes(int top, int bottom);
@@ -2426,7 +2426,7 @@ void Graphics::drawbackground( int t )
         fill_rect(0, 0, 0);
 #ifdef VVV_AMIGA
         /* all stars in one call (with alpha == 1 the lerp below is just the star position) */
-        vvv_stars(stars, starsspeed, numstars);
+        vvv_stars(stars, starsspeed, numstars, 6);
         break;
 #endif
         for (int i = 0; i < numstars; i++)
@@ -2701,6 +2701,11 @@ void Graphics::drawbackground( int t )
     case 6:
         // Final Starfield
         fill_rect(0, 0, 0);
+#ifdef VVV_AMIGA
+        /* hardware-sprite stars as background 1 (with alpha == 1 the lerp is the position) */
+        vvv_stars(stars, starsspeed, numstars, 8);
+        break;
+#endif
         for (int i = 0; i < numstars; i++)
         {
             SDL_FRect star_rect = {0};
@@ -2986,6 +2991,31 @@ void Graphics::drawfinalmap(void)
     /* the colour steps of the final stretch are a palette swap (finalpal.bin), the tiles are
      * staged unshifted so that the tile layer does not change */
     vvv_final_colour(map.final_colormode ? map.final_mapcol : 0);
+    {
+        /* The colour mode asks for a redraw every 2 ticks; with unshifted tiles nothing changes
+         * unless the room or its tiles do (collide_gen moves on loadlevel/settile). finalat()'s
+         * random numbers (tile 740 at colour step 1) are still drawn, in the same order. */
+        static unsigned int staged_gen = 0;
+        static int staged_rx = -1, staged_ry = -1;
+        if (!foregrounddrawn && staged_gen == map.collide_gen && staged_rx == game.roomx
+            && staged_ry == game.roomy && map.tileset == 1)
+        {
+            if (map.final_mapcol == 1)
+            {
+                for (int k = 0; k < 40 * 30; k++)
+                {
+                    if (map.contents[k] == 740) (void) map.finalat(k % 40, k / 40);
+                }
+            }
+            foregrounddrawn = true;
+        }
+        if (!foregrounddrawn)
+        {
+            staged_gen = map.collide_gen;
+            staged_rx = game.roomx;
+            staged_ry = game.roomy;
+        }
+    }
 #endif
     if (!foregrounddrawn)
     {

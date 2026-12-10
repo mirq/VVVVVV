@@ -253,8 +253,11 @@ Speed round 3 (2026-12-10, measured on the emulated A500 with the overlay's own 
       and every shifted tile is the same artwork recoloured (checked: 55 rooms x 5 steps, no
       inconsistency), so the Amiga stages the unshifted tiles and swaps the room palette from
       finalpal.bin (V6FP, 8.9 KB); finalat() is still called so the random numbers match.
-      debugstart.txt "mode 8 fcol" shows it (`final-colours.png`). Not yet seen: background 6
-      of the final stretch and the animated tile 740 (shown unanimated).
+      debugstart.txt "mode 8 fcol" shows it (`final-colours.png`).
+- [x] Final stretch background 6 (vertical starfield) in hardware sprites, like background 1
+      (`final-stretch.png`). The colour mode's redraw every 2 ticks no longer re-stages the
+      1,200 unchanged tiles (only finalat()'s random draws are repeated): render
+      ~4,300 -> ~1,600 lines. Tile 740 is shown unanimated.
 - [x] Flip mode: the display is flipped by the copper (pages shown bottom-up with a negative
       modulo, no drawing cost); text and text-box portraits are drawn mirrored, print_wrap
       stacks lines upwards as the original. Room, player, text, map screen and intermission

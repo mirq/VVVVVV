@@ -662,7 +662,8 @@ void vvv_tower_spikes(int top, int bottom)
     hwTowerSpikes((WORD)top, (WORD)bottom);
 }
 
-void vvv_stars(const SDL_Rect* stars, const int* speeds, int n)
+/* bright: speed > brightAbove (6 for background 1, 8 for the final starfield, background 6) */
+void vvv_stars(const SDL_Rect* stars, const int* speeds, int n, int brightAbove)
 {
     if (!isScreen(s_target)) return;
     ensureFrame(s_target);
@@ -676,7 +677,7 @@ void vvv_stars(const SDL_Rect* stars, const int* speeds, int n)
         for (int i = 0; i < n && k < 64; i++)
         {
             if (stars[i].w != 2 || stars[i].h != 2) { plain = false; break; }
-            sx[k] = (WORD)stars[i].x; sy[k] = (WORD)stars[i].y; br[k++] = speeds[i] > 6;
+            sx[k] = (WORD)stars[i].x; sy[k] = (WORD)stars[i].y; br[k++] = speeds[i] > brightAbove;
         }
         if (plain && hwStarSprites(k, sx, sy, br)) { s_drawn++; return; }
     }
@@ -689,12 +690,12 @@ void vvv_stars(const SDL_Rect* stars, const int* speeds, int n)
         if (stars[i].w != 2 || stars[i].h != 2)
         {
             hwFill((WORD)stars[i].x, (WORD)stars[i].y, (WORD)stars[i].w, (WORD)stars[i].h,
-                speeds[i] <= 6 ? dim : bright, s_behind);
+                speeds[i] <= brightAbove ? dim : bright, s_behind);
             continue;
         }
         xs[m] = (WORD)stars[i].x;
         ys[m] = (WORD)stars[i].y;
-        pens[m++] = speeds[i] <= 6 ? dim : bright;
+        pens[m++] = speeds[i] <= brightAbove ? dim : bright;
     }
     hwStars(m, xs, ys, pens, s_behind);
     s_drawn++;
