@@ -869,7 +869,9 @@ static bool textGlyphs(const UWORD* glyphs, int n, int x, int y, Uint8 r, Uint8 
         if (!s_outlineGlyphs[outline - 1]) buildOutlineGlyphs(outline - 1);
         const UBYTE* og = s_outlineGlyphs[outline - 1];
         if (!og) return false;
-        clearTextRows(s_textOutline, used);
+        /* + one word: the one-pass text blit (hwMask2Blit) fetches the word after the string
+         * through B, which has no last-word mask, so it must be empty */
+        clearTextRows(s_textOutline, (UWORD)(used + 2 <= TEXT_ROWBYTES ? used + 2 : TEXT_ROWBYTES));
         for (int i = 0; i < n; i++)
         {
             const UBYTE* src = og + (glyphs[i] < hwFontCount() ? glyphs[i] : '?') * 30;
@@ -884,6 +886,13 @@ static bool textGlyphs(const UWORD* glyphs, int n, int x, int y, Uint8 r, Uint8 
         if (s_flip) flipTextRows(s_textOutline, used);
         if (scale > 1) scaleMask(s_textOutline, (UWORD)(n + 2), outlineMask, scale, tab);
         const UBYTE black = hwPen(0, 0, 0);
+        /* outline (black = colour 0) and text in one pass per plane */
+        if (!s_behind && black == 0)
+        {
+            const UBYTE pen1 = s_forcePen ? s_forcePen : hwPen(r, g, b);
+            if (hwMask2Blit(textMask, outlineMask, rowBytes, (UWORD)w, rows, (WORD)dx, (WORD)dy, pen1))
+                return true;
+        }
         if (!hwMaskBlit(outlineMask, rowBytes, (UWORD)w, rows, (WORD)dx, (WORD)dy, black, s_behind))
             hwMask(outlineMask, rowBytes, 0, 0, (UWORD)w, rows, (WORD)dx, (WORD)dy, 1, black, s_behind);
     }

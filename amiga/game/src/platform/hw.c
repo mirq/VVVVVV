@@ -960,6 +960,49 @@ UBYTE hwMaskBlit(const UBYTE *mask, UWORD rowBytes, UWORD w, UWORD h, WORD dx, W
 	return 1;
 }
 
+/* Outlined text in one pass per plane: A = text mask, B = outline mask (same layout), C = page.
+ * Text pixels get the pen, outline pixels colour 0 (black), the rest is kept. Never "behind".
+ * Returns 0 (nothing drawn) when the rectangle is not fully inside the bitmap. */
+UBYTE hwMask2Blit(const UBYTE *text, const UBYTE *outline, UWORD rowBytes, UWORD w, UWORD h,
+	WORD dx, WORD dy, UBYTE pen) {
+	if(!s_frameActive) {
+		return 1;
+	}
+	WORD bx = dx + MARGIN, by = dy + 8;
+	UWORD shift = bx & 15;
+	UWORD srcWords = (w + 15) >> 4;
+	if(srcWords > (rowBytes >> 1)) {
+		srcWords = rowBytes >> 1;
+	}
+	UWORD words = srcWords + (shift ? 1 : 0);
+	WORD x0 = bx & ~15;
+	if(bx < 0 || x0 + (WORD)(words * 16) > WIDTH || by < 0 || by + (WORD)h > HEIGHT) {
+		return 0;
+	}
+	PROF_T0();
+	++g_hwProfN[1];
+	addDirty(bx, by, bx + w, by + h);
+	ULONG offs = ROW(by) + (x0 >> 3);
+	UWORD alwm = shift ? 0 : 0xFFFF;
+	for(UBYTE p = 0; p < BPP; ++p) {
+		/* minterm index = A<<2 | B<<1 | C: pen bit 1 -> A | (!B & C), 0 -> !A & !B & C */
+		const UBYTE mt = ((pen >> p) & 1) ? 0xF2 : 0x02;
+		blitWait();
+		g_pCustom->bltcon0 = (shift << 12) | USEA | USEB | USEC | USED | mt;
+		g_pCustom->bltcon1 = (UWORD)(shift << 12);
+		g_pCustom->bltafwm = 0xFFFF;
+		g_pCustom->bltalwm = alwm;
+		g_pCustom->bltamod = g_pCustom->bltbmod = (WORD)rowBytes - (WORD)(words * 2);
+		g_pCustom->bltcmod = g_pCustom->bltdmod = STRIDE - words * 2;
+		g_pCustom->bltapt = (APTR)text;
+		g_pCustom->bltbpt = (APTR)outline;
+		g_pCustom->bltcpt = g_pCustom->bltdpt = s_page->bm->Planes[p] + offs;
+		g_pCustom->bltsize = (h << 6) | words;
+	}
+	PROF_ADD(3);
+	return 1;
+}
+
 void hwPlanar(const UBYTE *pixels, UWORD w, UWORD h, WORD dx, WORD dy) {
 	/* rows: plane 0..3, each rowBytes (rows padded to 16 px). Colours = palette entries 0-15.
 	 * Only byte-aligned, fully visible columns are drawn (the minimap is placed on 8). */
