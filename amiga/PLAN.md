@@ -220,6 +220,14 @@ Speed round 3 (2026-12-10, measured on the emulated A500 with the overlay's own 
   What remains there: restore ~250 (area of last frame's text box, enemies, player) and 12
   mask blits ~380 - both only shrink with redraw-only-what-changed (awaiting decision).
 
+- Tower collisions through a 42x700-byte tower solid map (built once per tower, same values
+  as probe_tower; replays 25/25): checkwall 72k -> 65k. Text masks cached (4 strings, keyed
+  by glyphs/outline/flip; rebuilt only on a miss, after the blitter is idle - this also
+  removes a race where the shared buffer was rewritten during a blit): tower 363k -> 335k,
+  intro 293k -> 232k cycles/tick; intermission dialogue render ~1,170-1,325 -> ~1,100 lines.
+  hwAllocChip slots 8 -> 16 (with the text cache the renderer's chip buffers exceeded 8; an
+  intermission run before the change showed garbage at the bottom of the screen).
+
 ### Phase 4 — Story and UI
 - [x] Scripts and cutscenes (intro), text boxes, outlined room names, quick/tele saves.
 - [x] Map screen: striped 'covered' fog as merged rectangles (one blit per plane each),
@@ -263,7 +271,10 @@ Speed round 3 (2026-12-10, measured on the emulated A500 with the overlay's own 
 - [x] Final stretch background 6 (vertical starfield) in hardware sprites, like background 1
       (`final-stretch.png`). The colour mode's redraw every 2 ticks no longer re-stages the
       1,200 unchanged tiles (only finalat()'s random draws are repeated): render
-      ~4,300 -> ~1,600 lines. Tile 740 is shown unanimated.
+      ~4,300 -> ~1,600 lines. Tile 740 (the final level's grey background) stays unanimated
+      by choice: its 4 frames per colour step have 4-10 distinct per-pixel colour sequences
+      with a different grouping per step (step 1: random per-tile flashing), so neither a
+      palette cycle nor a per-frame redraw of up to 884 cells is affordable.
 - [x] Flip mode: the display is flipped by the copper (pages shown bottom-up with a negative
       modulo, no drawing cost); text and text-box portraits are drawn mirrored, print_wrap
       stacks lines upwards as the original. Room, player, text, map screen and intermission

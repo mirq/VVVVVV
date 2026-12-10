@@ -1588,7 +1588,7 @@ UBYTE hwCreate(void) {
 }
 
 /* chip scratch buffers handed out to the renderer front end, freed in hwDestroy */
-#define CHIP_ALLOCS 8
+#define CHIP_ALLOCS 16
 static struct { void *p; ULONG size; } s_chipAllocs[CHIP_ALLOCS];
 void *hwAllocChip(ULONG size) {
 	for(UBYTE i = 0; i < CHIP_ALLOCS; ++i) {

@@ -709,8 +709,6 @@ void vvv_stars(const SDL_Rect* stars, const int* speeds, int n, int brightAbove)
 #define TEXT_MAX 40
 #define TEXT_ROWBYTES 48 /* (TEXT_MAX + 2) bytes, rounded up to whole words */
 #define TEXT_ROWS 10     /* 8 glyph rows + 1 outline row above and below */
-static UBYTE* s_textBuf;     /* chip: glyph mask */
-static UBYTE* s_textOutline; /* chip: dilated mask */
 
 /* [0] = 4-neighbour (PR_BOR), [1] = 8-neighbour (PR_FULLBOR) dilated glyphs, count x 30 bytes */
 static UBYTE* s_outlineGlyphs[2];
@@ -833,59 +831,89 @@ static bool textGlyphs(const UWORD* glyphs, int n, int x, int y, Uint8 r, Uint8 
         tab = expandTable(scale);
         if (!s_bigBuf || !tab) return false;
     }
-    if (!s_textBuf)
-    {
-        s_textBuf = (UBYTE*)hwAllocChip(TEXT_ROWBYTES * TEXT_ROWS * 2 + 4); /* +4: shifted blits read one word past a row */
-        if (!s_textBuf) return false;
-        s_textOutline = s_textBuf + TEXT_ROWBYTES * TEXT_ROWS;
-    }
     if (n > TEXT_MAX) n = TEXT_MAX;
     const UWORD used = (UWORD)((n + 2 + 1) & ~1); /* bytes per row touched, even */
-    clearTextRows(s_textBuf, used);
-    const UBYTE* font = hwFont() + 12;
-    for (int i = 0; i < n; i++)
+    /* built glyph/outline masks are cached (4 strings): most strings repeat every frame */
+    struct TextCache { UBYTE* text; UBYTE* outl; UWORD g[TEXT_MAX]; UBYTE n, outline, flip, valid; };
+    static TextCache s_tc[4];
+    static UBYTE s_tcNext;
+    TextCache* e = 0;
+    for (int k = 0; k < 4; k++)
     {
-        const UBYTE* src = font + ((glyphs[i] < hwFontCount() ? glyphs[i] : '?') << 3);
-        UBYTE* dst = s_textBuf + TEXT_ROWBYTES + 1 + i; /* row 1, byte column i + 1 */
-        dst[0] = src[0]; dst[TEXT_ROWBYTES] = src[1]; dst[2 * TEXT_ROWBYTES] = src[2];
-        dst[3 * TEXT_ROWBYTES] = src[3]; dst[4 * TEXT_ROWBYTES] = src[4];
-        dst[5 * TEXT_ROWBYTES] = src[5]; dst[6 * TEXT_ROWBYTES] = src[6];
-        dst[7 * TEXT_ROWBYTES] = src[7];
+        TextCache* c = &s_tc[k];
+        if (c->valid && c->n == n && c->outline == (UBYTE)outline && c->flip == (UBYTE)s_flip &&
+            !memcmp(c->g, glyphs, (size_t)n * 2))
+        {
+            e = c;
+            break;
+        }
+    }
+    if (!e)
+    {
+        e = &s_tc[s_tcNext];
+        s_tcNext = (UBYTE)((s_tcNext + 1) & 3);
+        if (!e->text)
+        {
+            e->text = (UBYTE*)hwAllocChip(TEXT_ROWBYTES * TEXT_ROWS * 2 + 4); /* +4: shifted blits read one word past a row */
+            if (!e->text) return false;
+            e->outl = e->text + TEXT_ROWBYTES * TEXT_ROWS;
+        }
+        e->valid = 0;
+        hwBlitIdle(); /* the entry may still be read by a blit */
+        clearTextRows(e->text, used);
+        const UBYTE* font = hwFont() + 12;
+        for (int i = 0; i < n; i++)
+        {
+            const UBYTE* src = font + ((glyphs[i] < hwFontCount() ? glyphs[i] : '?') << 3);
+            UBYTE* dst = e->text + TEXT_ROWBYTES + 1 + i; /* row 1, byte column i + 1 */
+            dst[0] = src[0]; dst[TEXT_ROWBYTES] = src[1]; dst[2 * TEXT_ROWBYTES] = src[2];
+            dst[3 * TEXT_ROWBYTES] = src[3]; dst[4 * TEXT_ROWBYTES] = src[4];
+            dst[5 * TEXT_ROWBYTES] = src[5]; dst[6 * TEXT_ROWBYTES] = src[6];
+            dst[7 * TEXT_ROWBYTES] = src[7];
+        }
+        if (s_flip) flipTextRows(e->text, used);
+        if (outline)
+        {
+            /* OR each glyph's pre-dilated mask (10 rows x 3 bytes: the pixel left of the glyph,
+             * the glyph byte, the pixel right of it) into the outline buffer */
+            if (!s_outlineGlyphs[outline - 1]) buildOutlineGlyphs(outline - 1);
+            const UBYTE* og = s_outlineGlyphs[outline - 1];
+            if (!og) return false;
+            /* + one word: the one-pass text blit (hwMask2Blit) fetches the word after the string
+             * through B, which has no last-word mask, so it must be empty */
+            clearTextRows(e->outl, (UWORD)(used + 2 <= TEXT_ROWBYTES ? used + 2 : TEXT_ROWBYTES));
+            for (int i = 0; i < n; i++)
+            {
+                const UBYTE* src = og + (glyphs[i] < hwFontCount() ? glyphs[i] : '?') * 30;
+                UBYTE* dst = e->outl + i; /* byte i = left neighbour of glyph byte i + 1 */
+                for (UWORD row = 0; row < TEXT_ROWS; row++, src += 3, dst += TEXT_ROWBYTES)
+                {
+                    dst[0] |= src[0];
+                    dst[1] |= src[1];
+                    dst[2] |= src[2];
+                }
+            }
+            if (s_flip) flipTextRows(e->outl, used);
+        }
+        memcpy(e->g, glyphs, (size_t)n * 2);
+        e->n = (UBYTE)n;
+        e->outline = (UBYTE)outline;
+        e->flip = (UBYTE)s_flip;
+        e->valid = 1;
     }
     s_drawn++;
     const int dx = x - 8 * scale, dy = y - scale, w = (n + 2) * 8 * scale;
     const UWORD rowBytes = scale > 1 ? BIG_ROWBYTES : TEXT_ROWBYTES, rows = (UWORD)(TEXT_ROWS * scale);
-    UBYTE* const textMask = scale > 1 ? s_bigBuf : s_textBuf;
-    UBYTE* const outlineMask = scale > 1 ? s_bigBuf + BIG_ROWBYTES * BIG_ROWS : s_textOutline;
-    if (s_flip) flipTextRows(s_textBuf, used);
+    UBYTE* const textMask = scale > 1 ? s_bigBuf : e->text;
+    UBYTE* const outlineMask = scale > 1 ? s_bigBuf + BIG_ROWBYTES * BIG_ROWS : e->outl;
     if (scale > 1)
     {
         hwBlitIdle(); /* the big buffers may still be read by the previous string's blit */
-        scaleMask(s_textBuf, (UWORD)(n + 2), s_bigBuf, scale, tab);
+        scaleMask(e->text, (UWORD)(n + 2), s_bigBuf, scale, tab);
     }
     if (outline)
     {
-        /* OR each glyph's pre-dilated mask (10 rows x 3 bytes: the pixel left of the glyph,
-         * the glyph byte, the pixel right of it) into the outline buffer */
-        if (!s_outlineGlyphs[outline - 1]) buildOutlineGlyphs(outline - 1);
-        const UBYTE* og = s_outlineGlyphs[outline - 1];
-        if (!og) return false;
-        /* + one word: the one-pass text blit (hwMask2Blit) fetches the word after the string
-         * through B, which has no last-word mask, so it must be empty */
-        clearTextRows(s_textOutline, (UWORD)(used + 2 <= TEXT_ROWBYTES ? used + 2 : TEXT_ROWBYTES));
-        for (int i = 0; i < n; i++)
-        {
-            const UBYTE* src = og + (glyphs[i] < hwFontCount() ? glyphs[i] : '?') * 30;
-            UBYTE* dst = s_textOutline + i; /* byte i = left neighbour of glyph byte i + 1 */
-            for (UWORD row = 0; row < TEXT_ROWS; row++, src += 3, dst += TEXT_ROWBYTES)
-            {
-                dst[0] |= src[0];
-                dst[1] |= src[1];
-                dst[2] |= src[2];
-            }
-        }
-        if (s_flip) flipTextRows(s_textOutline, used);
-        if (scale > 1) scaleMask(s_textOutline, (UWORD)(n + 2), outlineMask, scale, tab);
+        if (scale > 1) scaleMask(e->outl, (UWORD)(n + 2), outlineMask, scale, tab);
         const UBYTE black = hwPen(0, 0, 0);
         /* outline (black = colour 0) and text in one pass per plane */
         if (!s_behind && black == 0)

@@ -4387,6 +4387,37 @@ static inline __attribute__((always_inline)) bool probe_solid(const unsigned cha
     return (solid[(y + 1) * 42 + x + 1] >> bit) & 1;
 }
 
+/* Tower solid map: 42 bytes per tower row (columns -1..40 as towerclass::at clamps them), bit 0
+ * = solid (tiles 12-27), bit 1 = solid when invincible (also 6-11); same values as probe_tower.
+ * Built once per tower (keyed on the data, its row count and map.collide_gen). */
+static unsigned char s_towersolid[700 * 42];
+static const short* s_towersolid_src;
+static int s_towersolid_rows;
+static unsigned int s_towersolid_gen;
+static const unsigned char* tower_solid(const short* data, const int rows)
+{
+    if (rows > 700) return NULL;
+    if (s_towersolid_src != data || s_towersolid_rows != rows || s_towersolid_gen != map.collide_gen)
+    {
+        for (int y = 0; y < rows; y++)
+        {
+            unsigned char* r = s_towersolid + y * 42;
+            const short* src = data + (y << 5) + (y << 3);
+            for (int x = -1; x <= 40; x++)
+            {
+                const int t = src[x < 0 ? 0 : x > 39 ? 39 : x];
+                const unsigned char solid = (t >= 12 && t <= 27) ? 1 : 0;
+                const unsigned char inv = (solid || (t >= 6 && t <= 11)) ? 2 : 0;
+                r[x + 1] = (unsigned char) (solid | inv);
+            }
+        }
+        s_towersolid_src = data;
+        s_towersolid_rows = rows;
+        s_towersolid_gen = map.collide_gen;
+    }
+    return s_towersolid;
+}
+
 /* tower-mode probe: same result as map.collide() -> towerclass::at(x, y, 0) */
 static inline __attribute__((always_inline)) bool probe_tower(const short* data, const int rows,
     const int x, int y, const bool invincible)
@@ -4430,6 +4461,44 @@ bool entityclass::checkwall(const bool invincible, const SDL_Rect& temprect, con
     int tempw = getgridpoint(temprect.x + temprect.w - 1);
     int temph = getgridpoint(temprect.y + temprect.h - 1);
 #ifdef VVV_PORT
+    const unsigned char* const tsolid = (!fast && tower_fast) ? tower_solid(tower_data, tower_rows) : NULL;
+    if (tsolid)
+    {
+        /* tower: the same probe points, rows wrap around (POS_MOD) as towerclass::at */
+        const unsigned char mask = (unsigned char) (1u << probe_bit);
+        const bool okx = (unsigned int) (tempx + 1) <= 41u, okw = (unsigned int) (tempw + 1) <= 41u;
+        int tpx1 = 0;
+        bool okm = false;
+        if (temprect.w >= 12)
+        {
+            tpx1 = getgridpoint(temprect.x + 6);
+            okm = (unsigned int) (tpx1 + 1) <= 41u;
+        }
+        int ys[5];
+        int ny = 0;
+        ys[ny++] = tempy;
+        ys[ny++] = temph;
+        if (temprect.h >= 12)
+        {
+            ys[ny++] = getgridpoint(temprect.y + 6);
+            if (temprect.h >= 18)
+            {
+                ys[ny++] = getgridpoint(temprect.y + 12);
+                if (temprect.h >= 24) ys[ny++] = getgridpoint(temprect.y + 18);
+            }
+        }
+        const unsigned char* const base = tsolid + 1; /* column x is row[x] */
+        for (int k = 0; k < ny; k++)
+        {
+            int y = ys[k];
+            if (y < 0 || y >= tower_rows) y = ((y % tower_rows) + tower_rows) % tower_rows;
+            const unsigned char* const row = base + (y << 5) + (y << 3) + (y << 1);
+            if (okx && (row[tempx] & mask)) return true;
+            if (okw && (row[tempw] & mask)) return true;
+            if (k < 2 && okm && (row[tpx1] & mask)) return true;
+        }
+        return false;
+    }
     if (fast)
     {
         /* Same probe points as below; the answer is "any probe solid", so they are taken row
