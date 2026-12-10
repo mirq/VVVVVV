@@ -4379,6 +4379,57 @@ bool entityclass::checkwall(const bool invincible, const SDL_Rect& temprect, con
     int tempy = getgridpoint(temprect.y);
     int tempw = getgridpoint(temprect.x + temprect.w - 1);
     int temph = getgridpoint(temprect.y + temprect.h - 1);
+#ifdef VVV_PORT
+    if (fast)
+    {
+        /* Same probe points as below; the answer is "any probe solid", so they are taken row
+         * by row: each row is bounds-checked once and addressed through a table (the
+         * (y + 1) * 42 multiply was a muls per probe). */
+        static const short row42[32] = {
+            0, 42, 84, 126, 168, 210, 252, 294, 336, 378, 420, 462, 504, 546, 588, 630,
+            672, 714, 756, 798, 840, 882, 924, 966, 1008, 1050, 1092, 1134, 1176, 1218, 1260, 1302};
+        const unsigned char mask = (unsigned char) (1u << probe_bit);
+        const bool okx = (unsigned int) (tempx + 1) <= 41u, okw = (unsigned int) (tempw + 1) <= 41u;
+        int tpx1 = 0;
+        bool okm = false;
+        if (temprect.w >= 12)
+        {
+            tpx1 = getgridpoint(temprect.x + 6);
+            okm = (unsigned int) (tpx1 + 1) <= 41u;
+        }
+        /* rows: tempy and temph get the middle column too; the extra rows only the edges */
+        int rows[5];
+        int nrows = 0;
+        if (temprect.h >= 12)
+        {
+            rows[nrows++] = getgridpoint(temprect.y + 6);
+            if (temprect.h >= 18)
+            {
+                rows[nrows++] = getgridpoint(temprect.y + 12);
+                if (temprect.h >= 24) rows[nrows++] = getgridpoint(temprect.y + 18);
+            }
+        }
+        const unsigned char* const base = probe_map + 1; /* column x is base[x] */
+        for (int k = 0; k < 2; k++)
+        {
+            const int y = k == 0 ? tempy : temph;
+            if ((unsigned int) (y + 1) > 31u) continue;
+            const unsigned char* const row = base + row42[y + 1];
+            if (okx && (row[tempx] & mask)) return true;
+            if (okw && (row[tempw] & mask)) return true;
+            if (okm && (row[tpx1] & mask)) return true;
+        }
+        for (int k = 0; k < nrows; k++)
+        {
+            const int y = rows[k];
+            if ((unsigned int) (y + 1) > 31u) continue;
+            const unsigned char* const row = base + row42[y + 1];
+            if (okx && (row[tempx] & mask)) return true;
+            if (okw && (row[tempw] & mask)) return true;
+        }
+        return false;
+    }
+#endif
     if (MAP_COLLIDE(tempx, tempy, invincible)) return true;
     if (MAP_COLLIDE(tempw, tempy, invincible)) return true;
     if (MAP_COLLIDE(tempx, temph, invincible)) return true;

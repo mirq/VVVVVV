@@ -901,6 +901,52 @@ static bool renderInts(SDL_Texture* S, const int sx, const int sy, const int sw,
     }
     return true;
 }
+/* Graphics::drawentity moving platforms/conveyors: n (4 or 8) copies of one 8x8 tile in a row,
+ * drawn as one blit of a strip built in chip RAM instead of n tile calls. Returns false when it
+ * cannot (the caller then draws the tiles one by one). */
+static UBYTE* s_runBuf; /* chip, 8 rows x up to 10 bytes, +2 for the shifted blit's extra word */
+bool vvv_tile_run(SDL_Texture* S, int t, int x, int y, int n)
+{
+    if (!S || !isScreen(s_target) || n <= 0 || n > 8 || t < 0) return false;
+    if (S->kind != K_TILES0 && S->kind != K_TILES1) return false;
+    const unsigned char* tm = hwTileMask(S->kind == K_TILES0 ? 0 : 1);
+    const UWORD count = be16(tm + 6);
+    if (t >= count) return true; /* renderInts draws nothing for these either */
+    if (!s_runBuf) s_runBuf = (UBYTE*)hwAllocChip(8 * 10 + 4);
+    if (!s_runBuf) return false;
+    ensureFrame(s_target);
+    UBYTE pen;
+    if (S->tinted) pen = hwPen(S->cr, S->cg, S->cb);
+    else
+    {
+        const UWORD rgb = be16(tm + 12 + count * 8 + t * 2);
+        pen = hwPen(div255(mulu16((UWORD)(((rgb >> 8) & 15) * 17), S->cr)),
+            div255(mulu16((UWORD)(((rgb >> 4) & 15) * 17), S->cg)),
+            div255(mulu16((UWORD)((rgb & 15) * 17), S->cb)));
+    }
+    hash4(0x7E55 ^ S->id, ((ULONG)(UWORD)x << 16) | (UWORD)y, ((ULONG)(UWORD)t << 8) | (UWORD)n, pen);
+    if (s_skip) return true;
+    s_drawn++;
+    const unsigned char* rows = tm + 12 + t * 8;
+    const UWORD rowBytes = (UWORD)(((n * 8 + 15) >> 4) << 1);
+    hwBlitIdle(); /* the previous run may still be read by the blitter */
+    for (int r = 0; r < 8; r++)
+    {
+        UBYTE* d = s_runBuf + r * rowBytes;
+        const UBYTE v = rows[r];
+        int k = 0;
+        for (; k < n; k++) d[k] = v;
+        for (; k < rowBytes; k++) d[k] = 0;
+    }
+    if (!hwMaskBlit(s_runBuf, rowBytes, (UWORD)(n * 8), 8, x, y, pen, s_behind))
+    {
+        /* off the bitmap edge: per-tile masks clip themselves */
+        for (int k = 0; k < n; k++)
+            hwMask(rows, 1, 0, 0, 8, 8, x + k * 8, y, 1, pen, s_behind);
+    }
+    return true;
+}
+
 bool SDL_RenderTexture(SDL_Renderer* r, SDL_Texture* t, const SDL_FRect* src, const SDL_FRect* dst)
 {
     return SDL_RenderTextureRotated(r, t, src, dst, 0, NULL, SDL_FLIP_NONE);

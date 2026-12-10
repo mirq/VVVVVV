@@ -179,9 +179,12 @@ Speed round 3 (2026-12-10, measured on the emulated A500 with the overlay's own 
   rectangle in place instead of rebuilding the list every tick; untinted tile colours use an
   exact /255 without __divsi3. Profiler: platforms 415k -> 383k, enemies 332k -> 317k
   cycles/tick. Tried and dropped: a per-band rectangle index (slower in every room).
-- Still over budget (profiler, cycles/tick; budget ~218k): conveyor room 117,108 957k
-  (20 conveyors: ~120 checkwall calls and ~105 tile draws per tick), platforms 383k,
-  enemies 317k, tower 522k.
+- Platforms/conveyors drawn as one blit of the tile repeated (vvv_tile_run) instead of 4-8
+  tile calls; checkwall's solid-map probes taken row by row with a row-offset table (no muls
+  per probe). Profiler: replay p_conveyors (rooms 116-117,108-109) 957k -> 685k,
+  platforms 383k -> 334k, enemies 317k -> 291k, random walk 177k -> 172k cycles/tick.
+- Still over budget (budget ~218k): p_conveyors 685k (~120 checkwall calls/tick from
+  entity floor/roof tests), platforms 334k, enemies 291k, tower 522k.
 
 ### Phase 4 — Story and UI
 - [x] Scripts and cutscenes (intro), text boxes, outlined room names, quick/tele saves.
@@ -254,6 +257,7 @@ plays effects only. Hand-made MODs can replace streaming later.
 | 2026-12-10 | Room draw 2549 -> 1449 lines | lead | FS-UAE A500 status line `DRAW 1449 L`, picture identical |
 | 2026-12-10 | Phase 3 full-game link started; agent moved from venice (out of credits) to anthropic/claude-sonnet-5, same session | amiga-mid-dev | partial platform layer in tree (amiga/game/src/platform) |
 | 2026-12-10 | Phase 3: full game boots on the A500 (agent's platform layer finished by lead after the agent's providers failed); overlay timing; KPrintF serial logging removed from release paths | amiga-mid-dev (venice, then failed on anthropic and default provider), lead | FS-UAE screenshots `game-*.png`; timings table above |
+| 2026-12-10 | Platform strips in one blit, row-table wall probes | lead | host replays 25/25; FS-UAE platform room OK |
 | 2026-12-10 | Packed block rectangles, in-place platform updates, divide-free tile colours | lead | host replays 25/25; FS-UAE moving-platform room OK; platforms 415k -> 383k |
 | 2026-12-10 | Speed round 3: frame skipping, deferred flip, text fast-path fix, box borders, map caching, key latch | lead | host replays 25/25; FS-UAE title/menu/intro/gameplay/map; simple room ~1,450 -> ~606 lines/tick |
 | 2026-12-10 | Button labels, levels menu item hidden | lead | FS-UAE title/menu screenshots; host replays identical apart from the menu-cursor field |

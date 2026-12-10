@@ -1265,6 +1265,7 @@ extern "C" void vvv_warp_background(int type, int colour, int phase);
 extern "C" void vvv_tower_map(const short* cells, int rows, int camera, int colour, int key);
 extern "C" void vvv_tower_spikes(int top, int bottom);
 extern "C" bool vvv_textbox_border(int x, int y, int w, int h, int r, int g, int b);
+extern "C" bool vvv_tile_run(SDL_Texture* texture, int t, int x, int y, int n);
 extern "C" bool vvv_grid_tile_col(SDL_Texture* texture, int t, int x, int y, int w, int h, int r, int g, int b, int a, int scalex, int scaley);
 #endif
 
@@ -2217,6 +2218,14 @@ void Graphics::drawentity(const int i, const int yoff)
         {
             thiswidth = 8;
         }
+#ifdef VVV_AMIGA
+        /* the whole platform in one blit (amiga/game/src/platform/sdl_amiga.cpp) */
+        if (vvv_tile_run(custom_gray ? tiles_tint : tiles, obj.entities[i].drawframe,
+            tpoint.x + tiles_rect.x, tpoint.y + tiles_rect.y, thiswidth))
+        {
+            break;
+        }
+#endif
         for (int ii = 0; ii < thiswidth; ii++)
         {
             drawRect = tiles_rect;
